@@ -216,17 +216,21 @@ static void RunNetHost(UWorld* World, const TArray<FString>& Args)
     Session->P1.HairColor = 1;
     Session->Settings.bNeon = true;
     Session->Host();
-    FFileHelper::SaveStringToFile(Session->Invite, *InviteFile);
-    UE_LOG(LogTemp, Display, TEXT("FutNetHost listening invite=%s file=%s"), *Session->Invite, *InviteFile);
 
-    struct FHostState { int32 Phase = 0; double Start = 0; FVector InitialBall = FVector::ZeroVector; bool bPass = false; };
+    struct FHostState { bool bWritten = false; int32 Phase = 0; double Start = 0; FVector InitialBall = FVector::ZeroVector; bool bPass = false; };
     auto State = MakeShared<FHostState>();
     State->Start = World->GetRealTimeSeconds();
     auto TimerPtr = MakeShared<FTimerHandle>();
-    World->GetTimerManager().SetTimer(*TimerPtr, FTimerDelegate::CreateWeakLambda(World, [World, Session, State, TimerPtr]() mutable
+    World->GetTimerManager().SetTimer(*TimerPtr, FTimerDelegate::CreateWeakLambda(World, [World, Session, State, TimerPtr, InviteFile]() mutable
     {
+        if (!State->bWritten && !Session->Invite.IsEmpty())
+        {
+            State->bWritten = true;
+            FFileHelper::SaveStringToFile(Session->Invite, *InviteFile);
+            UE_LOG(LogTemp, Display, TEXT("FutNetHost listening invite=%s status=%s file=%s"), *Session->Invite, *Session->TunnelStatus, *InviteFile);
+        }
         const double Elapsed = World->GetRealTimeSeconds() - State->Start;
-        if (Elapsed > 28.0)
+        if (Elapsed > 240.0)
         {
             UE_LOG(LogTemp, Error, TEXT("FutNetHost FAIL timeout phase=%d players=%d"), State->Phase, Session->Players.Num());
             World->GetTimerManager().ClearTimer(*TimerPtr);
@@ -293,7 +297,7 @@ static void RunNetClient(UWorld* World, const TArray<FString>& Args)
 
         UWorld* CurrentWorld = Session ? Session->GetWorld() : nullptr;
         const double Elapsed = Now - State->Start;
-        if (Elapsed > 28.0)
+        if (Elapsed > 240.0)
         {
             UE_LOG(LogTemp, Error, TEXT("FutNetClient FAIL timeout phase=%d netMode=%d"), State->Phase, CurrentWorld ? int32(CurrentWorld->GetNetMode()) : -1);
             FPlatformMisc::RequestExit(false);

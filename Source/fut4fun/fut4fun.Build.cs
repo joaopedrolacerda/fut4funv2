@@ -10,7 +10,8 @@ public class fut4fun : ModuleRules
             "Slate", "SlateCore", "CinematicCamera", "CommonUI", "PhysicsCore",
             "AnimGraphRuntime", "AudioMixer"
         });
-        PrivateDependencyModuleNames.AddRange(new[] { "ApplicationCore", "HTTP", "Json", "JsonUtilities", "Sockets", "Networking" });
+        PrivateDependencyModuleNames.AddRange(new[] { "ApplicationCore", "HTTP", "Json", "JsonUtilities", "Sockets", "Networking", "WebSocketNetworking" });
+        if (Target.Platform == UnrealTargetPlatform.Win64) PublicSystemLibraries.AddRange(new[] { "wintrust.lib", "crypt32.lib" });
     }
 }
 

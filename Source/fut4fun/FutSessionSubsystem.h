@@ -20,7 +20,13 @@ public:
     UPROPERTY(BlueprintReadWrite) bool bLockCursor = false;
     UPROPERTY(BlueprintReadWrite) bool bCrowd = true;
     UPROPERTY(BlueprintReadWrite) float Volume = 1.f;
+    /** Online (trycloudflare) invite once ready, otherwise the LAN invite. Empty while the tunnel is being created. */
     UPROPERTY(BlueprintReadOnly) FString Invite;
+    UPROPERTY(BlueprintReadOnly) FString LanInvite;
+    /** Room secret the host checks in PreLogin. */
+    UPROPERTY(BlueprintReadOnly) FString RoomToken;
+    /** Progress of the Cloudflare tunnel ("Baixando Cloudflare…", "Convite online pronto", …). */
+    UPROPERTY(BlueprintReadOnly) FString TunnelStatus;
     UPROPERTY(BlueprintReadOnly) FString LastError;
     UPROPERTY(BlueprintAssignable) FFutRoomChanged OnRoomChanged;
     UPROPERTY(BlueprintAssignable) FFutRoomFailed OnRoomFailed;
@@ -36,6 +42,10 @@ public:
     UFUNCTION(BlueprintCallable) void UpdateProfile();
     void SyncRoom();
     void Fail(const FString& Reason);
+    static constexpr int32 GamePort = 7777;
 private:
+    void Travel(const FString& Address, int32 Port, const FString& Token);
+    void SetTunnelStatus(const FString& Status);
+    TSharedPtr<class FFutTunnel> Tunnel;
     void NetworkFailure(UWorld* World, UNetDriver* Driver, ENetworkFailure::Type Kind, const FString& Reason);
 };

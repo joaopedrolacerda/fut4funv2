@@ -14,9 +14,8 @@ void AFutGameMode::PreLogin(const FString& Options, const FString& Address, cons
 {
     Super::PreLogin(Options, Address, UniqueId, ErrorMessage);
     auto* S = GetGameInstance()->GetSubsystem<UFutSessionSubsystem>();
-    FString Ip, Token;
-    if (S->bPlaying || S->Players.Num() >= 8 || !S->Invite.Split(TEXT("#"), &Ip, &Token)
-        || UGameplayStatics::ParseOption(Options, TEXT("Invite")) != Token)
+    if (S->bPlaying || S->Players.Num() >= 8 || S->RoomToken.IsEmpty()
+        || UGameplayStatics::ParseOption(Options, TEXT("Invite")) != S->RoomToken)
         ErrorMessage = TEXT("Sala indisponível ou convite inválido.");
 }
 void AFutGameMode::PostLogin(APlayerController* NewPlayer)

@@ -286,7 +286,7 @@ void UFutMenuWidget::Refresh()
     case EFutMenuPage::Create:
     case EFutMenuPage::Join:
         Label(Page == EFutMenuPage::Create ? TEXT("Criar sala") : TEXT("Entrar na sala"),32,FLinearColor::White);
-        Label(TEXT("Jogue com até 8 pessoas na mesma rede local."),15,Light);
+        Label(Page == EFutMenuPage::Create ? TEXT("Jogue com até 8 pessoas pela internet. O convite é criado pela Cloudflare.") : TEXT("Cole o convite que o anfitrião copiou na sala."),15,Light);
         Label(TEXT("NOME DO JOGADOR"),12,Muted);
         Input(TEXT("Seu nome"),S->P1.DisplayName);
         if (Page == EFutMenuPage::Create) Button("Host",TEXT("Abrir sala"),true);
@@ -294,7 +294,7 @@ void UFutMenuWidget::Refresh()
         {
             auto* NameField = Field.Get();
             Label(TEXT("CONVITE"),12,Muted);
-            Input(TEXT("Convite Unreal ou deixe vazio para colar"),TEXT(""));
+            Input(TEXT("algo.trycloudflare.com#código  (vazio = colar)"),TEXT(""));
             InviteField = Field;
             Field = NameField;
             Button("Connect",TEXT("Entrar na sala"),true);
@@ -304,13 +304,15 @@ void UFutMenuWidget::Refresh()
         Label(FString::Printf(TEXT("Sala    /    %d de 8"),S->Players.Num()),28,FLinearColor::White);
         if (S->Players.IsEmpty())
         {
-            Label(TEXT("Conectando…"),16,Light);
+            Label(S->TunnelStatus.IsEmpty() ? FString(TEXT("Conectando…")) : S->TunnelStatus,16,Light);
             Button("Leave",TEXT("Cancelar"));
             break;
         }
         for (const auto& P : S->Players)
             Label(FString::Printf(TEXT("%s    •    %s    /    %s"), P.Team ? TEXT("Coral") : TEXT("Azul"), *P.DisplayName, *(P.bCustom ? FString::Printf(TEXT("#%02d"),P.ShirtNumber) : Athlete(P.RosterIndex))),15,P.Team ? FLinearColor(1,.4f,.34f) : FLinearColor(.3f,.7f,1));
-        Button("Copy",TEXT("Copiar convite"));
+        if (bHost && !S->TunnelStatus.IsEmpty())
+            Label(S->TunnelStatus,14,S->Invite.IsEmpty() ? Light : S->Invite == S->LanInvite ? FLinearColor(1,.6f,.25f) : FutUI::Mint);
+        Button("Copy",S->Invite.IsEmpty() ? TEXT("Copiar convite    /    aguarde…") : TEXT("Copiar convite"));
         Button("Team",TEXT("Trocar equipe"));
         Button("Visual",TEXT("Trocar atleta    /    ")+(S->P1.bCustom ? FString(TEXT("Personalizado")) : Athlete(S->P1.RosterIndex)));
         if (bHost)
@@ -462,9 +464,9 @@ void UFutMenuWidget::Execute(FName Action)
     else if (Action == "Join") Page = EFutMenuPage::Join;
     else if (Action == "Copy")
     {
-        FPlatformApplicationMisc::ClipboardCopy(*S->Invite);
+        if (!S->Invite.IsEmpty()) FPlatformApplicationMisc::ClipboardCopy(*S->Invite);
         Refresh();
-        Label(TEXT("Convite copiado"),14,FutUI::Mint);
+        Label(S->Invite.IsEmpty() ? TEXT("O convite online ainda está sendo criado.") : TEXT("Convite copiado"),14,S->Invite.IsEmpty() ? FutUI::Light : FutUI::Mint);
         return;
     }
     else if (Action == "Host" || Action == "Connect")

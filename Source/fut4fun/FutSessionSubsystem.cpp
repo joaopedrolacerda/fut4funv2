@@ -1,12 +1,14 @@
 #include "FutSessionSubsystem.h"
 #include "FutPlayerController.h"
 #include "Gameplay/FutMatch.h"
+#include "Net/FutTunnel.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Interfaces/IPv4/IPv4Address.h"
 #include "SocketSubsystem.h"
 #include "IPAddress.h"
+#include "WebSocketNetDriver.h"
 
 void UFutSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
@@ -14,16 +16,21 @@ void UFutSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
     P1.DisplayName = TEXT("P1");
     P2.DisplayName = TEXT("P2");
     P2.Seat = P2.Team = P2.RosterIndex = 1;
+    Tunnel = MakeShared<FFutTunnel>();
     GEngine->OnNetworkFailure().AddUObject(this, &ThisClass::NetworkFailure);
 }
 void UFutSessionSubsystem::Deinitialize()
 {
+    if (Tunnel) Tunnel->Stop();
+    Tunnel.Reset();
     if (GEngine) GEngine->OnNetworkFailure().RemoveAll(this);
     Super::Deinitialize();
 }
 void UFutSessionSubsystem::NetworkFailure(UWorld* World, UNetDriver* Driver, ENetworkFailure::Type Kind, const FString& Reason)
 {
     if (World != GetWorld() || Settings.Mode != EFutMode::Client) return;
+    if (Tunnel) Tunnel->Stop();
+    TunnelStatus.Reset();
     bPlaying = false;
     Players.Reset();
     Settings.Mode = EFutMode::Training;
@@ -35,12 +42,18 @@ void UFutSessionSubsystem::Fail(const FString& Reason)
     LastError = Reason;
     OnRoomFailed.Broadcast(Reason);
 }
+void UFutSessionSubsystem::SetTunnelStatus(const FString& Status)
+{
+    TunnelStatus = Status;
+    OnRoomChanged.Broadcast();
+}
 void UFutSessionSubsystem::Host()
 {
     if (bPlaying || GetWorld()->GetNetMode() != NM_Standalone) return;
+    GetMutableDefault<UWebSocketNetDriver>()->WebSocketPort = GamePort;
     FURL URL;
-    URL.Port = 7777;
-    if (!GetWorld()->Listen(URL)) return Fail(TEXT("Não foi possível abrir a sala UDP."));
+    URL.Port = GamePort;
+    if (!GetWorld()->Listen(URL)) return Fail(FString::Printf(TEXT("Não foi possível abrir a sala na porta %d."), GamePort));
     auto* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
     FString HostIP;
     TArray<TSharedPtr<FInternetAddr>> Adapters;
@@ -66,29 +79,87 @@ void UFutSessionSubsystem::Host()
         bool bBindAll = false;
         HostIP = Sockets->GetLocalHostAddr(*GLog, bBindAll)->ToString(false);
     }
-    Invite = HostIP + TEXT(":7777#") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    RoomToken = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    LanInvite = FString::Printf(TEXT("%s:%d#%s"), *HostIP, GamePort, *RoomToken);
+    Invite.Reset();
     Settings.Mode = EFutMode::Host;
     LocalSeat = P1.Seat = 0;
     Players = {P1};
     LastError.Reset();
+    TunnelStatus = TEXT("Preparando convite online…");
     SyncRoom();
+
+    TWeakObjectPtr<UFutSessionSubsystem> Weak(this);
+    Tunnel->StartHost(GamePort,
+        [Weak](const FString& Status) { if (Weak.IsValid()) Weak->SetTunnelStatus(Status); },
+        [Weak](const FString& Hostname)
+        {
+            if (!Weak.IsValid() || Weak->Settings.Mode != EFutMode::Host) return;
+            Weak->Invite = Hostname + TEXT("#") + Weak->RoomToken;
+            Weak->SetTunnelStatus(TEXT("Convite online pronto"));
+        },
+        [Weak](const FString& Error)
+        {
+            if (!Weak.IsValid() || Weak->Settings.Mode != EFutMode::Host) return;
+            Weak->Invite = Weak->LanInvite;
+            Weak->TunnelStatus = TEXT("Só rede local: ") + Error;
+            Weak->OnRoomChanged.Broadcast();
+        });
+}
+void UFutSessionSubsystem::Travel(const FString& Address, int32 Port, const FString& Token)
+{
+    // WebSocketNetDriver connects to its configured WebSocketPort, not to the URL's port.
+    GetMutableDefault<UWebSocketNetDriver>()->WebSocketPort = Port;
+    GetWorld()->GetFirstPlayerController()->ClientTravel(FString::Printf(TEXT("%s:%d?Invite=%s"), *Address, Port, *Token), TRAVEL_Absolute);
 }
 void UFutSessionSubsystem::Join(const FString& Code)
 {
+    if (bPlaying || GetWorld()->GetNetMode() != NM_Standalone) return;
     FString Endpoint, Token, Address, Port;
     FGuid Guid;
+    if (!Code.TrimStartAndEnd().Split(TEXT("#"), &Endpoint, &Token) || !FGuid::ParseExact(Token.TrimStartAndEnd(), EGuidFormats::Digits, Guid))
+        return Fail(TEXT("Convite inválido. Cole o convite inteiro, com o # e o código."));
+    Token = Guid.ToString(EGuidFormats::Digits);
+
+    const FString Hostname = FFutTunnel::NormalizeHostname(Endpoint);
     FIPv4Address IP;
-    if (bPlaying || GetWorld()->GetNetMode() != NM_Standalone) return;
-    if (!Code.TrimStartAndEnd().Split(TEXT("#"), &Endpoint, &Token)
-        || !Endpoint.Split(TEXT(":"), &Address, &Port) || Port != TEXT("7777")
-        || !FIPv4Address::Parse(Address, IP) || IP.ToString() != Address
-        || !FGuid::ParseExact(Token, EGuidFormats::Digits, Guid))
-        return Fail(TEXT("Use um convite Unreal IPv4:7777#código."));
+    const bool bLan = Hostname.IsEmpty() && Endpoint.Split(TEXT(":"), &Address, &Port) && Port.IsNumeric()
+        && FIPv4Address::Parse(Address, IP) && IP.ToString() == Address;
+    if (Hostname.IsEmpty() && !bLan)
+        return Fail(TEXT("Convite inválido. Use o convite copiado na sala (algo.trycloudflare.com#código)."));
+
     LastError.Reset();
     Settings.Mode = EFutMode::Client;
-    Invite = Code;
+    Invite = Code.TrimStartAndEnd();
+    RoomToken = Token;
     Players.Reset();
-    GetWorld()->GetFirstPlayerController()->ClientTravel(Endpoint + TEXT("?Invite=") + Guid.ToString(EGuidFormats::Digits), TRAVEL_Absolute);
+    if (bLan)
+    {
+        TunnelStatus.Reset();
+        return Travel(Address, FCString::Atoi(*Port), Token);
+    }
+
+    TunnelStatus = TEXT("Preparando conexão…");
+    OnRoomChanged.Broadcast();
+    TWeakObjectPtr<UFutSessionSubsystem> Weak(this);
+    Tunnel->StartClient(Hostname,
+        [Weak](const FString& Status) { if (Weak.IsValid()) Weak->SetTunnelStatus(Status); },
+        [Weak, Token](int32 LocalPort)
+        {
+            if (!Weak.IsValid() || Weak->Settings.Mode != EFutMode::Client) return;
+            Weak->TunnelStatus = TEXT("Entrando na sala…");
+            Weak->OnRoomChanged.Broadcast();
+            Weak->Travel(TEXT("127.0.0.1"), LocalPort, Token);
+        },
+        [Weak](const FString& Error)
+        {
+            if (!Weak.IsValid() || Weak->Settings.Mode != EFutMode::Client) return;
+            Weak->TunnelStatus.Reset();
+            Weak->Settings.Mode = EFutMode::Training;
+            Weak->Invite.Reset();
+            Weak->OnRoomChanged.Broadcast();
+            Weak->Fail(Error);
+        });
 }
 void UFutSessionSubsystem::UpdateProfile()
 {
@@ -137,7 +208,11 @@ void UFutSessionSubsystem::Leave()
 {
     UGameplayStatics::SetGamePaused(GetWorld(), false);
     bPlaying = false;
+    if (Tunnel) Tunnel->Stop();
     Invite.Reset();
+    LanInvite.Reset();
+    RoomToken.Reset();
+    TunnelStatus.Reset();
     Players.Reset();
     LocalSeat = 0;
     Settings.Mode = EFutMode::Training;
