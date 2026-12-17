@@ -5,6 +5,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "Dom/JsonObject.h"
 #include "HAL/PlatformProcess.h"
+#include "GeneralProjectSettings.h"
 
 void UFutUpdateSubsystem::Check()
 {
@@ -13,7 +14,7 @@ void UFutUpdateSubsystem::Check()
     Status = TEXT("Consultando o GitHub…");
     OnChanged.Broadcast();
     auto Request = FHttpModule::Get().CreateRequest();
-    Request->SetURL(TEXT("https://api.github.com/repos/joaopedrolacerda/fut4fun/releases/latest"));
+    Request->SetURL(TEXT("https://api.github.com/repos/joaopedrolacerda/fut4funv2/releases/latest"));
     Request->SetVerb(TEXT("GET"));
     Request->SetHeader(TEXT("User-Agent"), TEXT("Fut4Fun-Unreal"));
     Request->SetTimeout(15.f);
@@ -28,18 +29,21 @@ void UFutUpdateSubsystem::Check()
             && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response->GetContentAsString()), Data)
             && Data && Data->TryGetStringField(TEXT("tag_name"), Tag) && Data->TryGetArrayField(TEXT("assets"), Assets))
         {
-            Status = Tag.Left(32) + TEXT(" • Sem pacote Unreal compatível.");
+            const FString Current = GetDefault<UGeneralProjectSettings>()->ProjectVersion;
+            Status = Tag.Left(32) + TEXT(" • Sem pacote Windows publicado.");
             for (const auto& Asset : *Assets)
             {
                 FString Name, Digest;
                 double Size = 0;
                 const TSharedPtr<FJsonObject>* Item = nullptr;
                 if (Asset->TryGetObject(Item) && (*Item)->TryGetStringField(TEXT("name"), Name)
-                    && Name == TEXT("Fut4Fun-Unreal-Win64.zip") && (*Item)->TryGetNumberField(TEXT("size"), Size)
+                    && Name == TEXT("fut4fun-Windows.zip") && (*Item)->TryGetNumberField(TEXT("size"), Size)
                     && Size > 0 && (*Item)->TryGetStringField(TEXT("digest"), Digest)
                     && Digest.StartsWith(TEXT("sha256:")) && Digest.Len() == 71)
-                    Status = Tag.Left(32) + TEXT(" • Pacote Unreal publicado. Instalação manual.");
+                    Status = FString::Printf(TEXT("Nova versão %s disponível (você tem v%s). Abra a página de versões."), *Tag.Left(32), *Current);
             }
+            Tag.RemoveFromStart(TEXT("v"));
+            if (Tag == Current) Status = FString::Printf(TEXT("Você já tem a versão mais recente (v%s)."), *Current);
         }
         OnChanged.Broadcast();
     });
@@ -52,5 +56,5 @@ void UFutUpdateSubsystem::Check()
 }
 void UFutUpdateSubsystem::OpenRelease()
 {
-    FPlatformProcess::LaunchURL(TEXT("https://github.com/joaopedrolacerda/fut4fun/releases/latest"), nullptr, nullptr);
+    FPlatformProcess::LaunchURL(TEXT("https://github.com/joaopedrolacerda/fut4funv2/releases/latest"), nullptr, nullptr);
 }
