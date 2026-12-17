@@ -40,6 +40,11 @@ public:
     UPROPERTY(BlueprintReadOnly) float SlideWeight = 0;
     UPROPERTY(BlueprintReadOnly) float LandingWeight = 0;
     UPROPERTY(BlueprintReadOnly) float BurstWeight = 0;
+    UPROPERTY(BlueprintReadOnly) float ChestWeight = 0;
+    // Chest trap pose at full weight: lean back and chest out (degrees), knee give (cm), arm spread (degrees).
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) float ChestLean = 14;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) float ChestDip = 6;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) float ChestArms = 32;
     // Push-off pose on sprint start, in degrees and centimetres at full weight.
     UPROPERTY(EditAnywhere, BlueprintReadWrite) float BurstLean = 14;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) float BurstDip = 7;
@@ -75,6 +80,9 @@ private:
     int32 LastSaves = 0;
     uint8 LastBurstCount = 0;
     bool bBurstSeeded = false;
+    float ChestAge = 10;
+    uint8 LastChestCount = 0;
+    bool bChestSeeded = false;
 };
 
 

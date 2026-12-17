@@ -40,6 +40,8 @@ private:
         float Burst = 0, BurstCooldown = 0;
         // Time left in which the runner still counts as carrying the ball.
         float Possess = 0;
+        // Wait before the chest can cushion the ball again.
+        float ChestCooldown = 0;
         bool bConnected = false, bTired = false, bHigh = false, bWasFast = false;
     };
     TArray<FRunner> Runners;

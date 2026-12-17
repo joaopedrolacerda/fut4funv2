@@ -266,6 +266,7 @@ void AFutMatch::Move(int32 I, float Dt)
     R.Position += R.Motion*Dt;
     R.TapDelay = FMath::Max(0.f, R.TapDelay - Dt);
     R.Possess = FMath::Max(0.f, R.Possess - Dt);
+    R.ChestCooldown = FMath::Max(0.f, R.ChestCooldown - Dt);
     A->BallTap = FMath::FInterpConstantTo(A->BallTap, 0.f, Dt, 1.f);
     if (A->Slide <= 0 && A->Down <= 0)
         A->StrideCycles = FMath::Fmod(A->StrideCycles + Dt * AFutCharacter::Cadence(R.Motion.Size2D()), 6.f);
@@ -433,6 +434,22 @@ void AFutMatch::Touch(int32 I, float Dt)
         Sound(Velocity.Size(), false, false);
         R.Recovery = .36f;
     }
+    else if (!bKicking && R.Position.Z <= 0 && R.Recovery <= 0 && R.ChestCooldown <= 0
+        && Gap.Z > 85 && Gap.Z < 160 && D < 55 && (Normal | R.Facing) > .2 && Velocity.Size() < 1800)
+    {
+        // Chest trap: kill the ball's pace and drop it just ahead of the boots. A shot faster
+        // than this is still blocked by the body below.
+        // The chest's surface sits about 20 cm ahead of the body's centre.
+        if (Ahead < 38) P += R.Facing * (38 - Ahead);
+        const FVector Drop = R.Motion + R.Facing * 90.;
+        Velocity = FVector(Drop.X, Drop.Y, FMath::Min(Velocity.Z, 0.) * .2 - 60.);
+        R.ChestCooldown = .5f;
+        R.Possess = FMath::Max(R.Possess, .8f);
+        R.TapDelay = .2f;
+        ++A->ChestCount;
+        Record(I);
+        Sound(300, false, false);
+    }
     else if (R.Position.Z <= 0 && R.Recovery <= 0 && P.Z < 48 && D < 125 &&
         (Normal | R.Facing) > Cone && Velocity.Size() < 1250 && (Velocity | R.Facing) > -350 &&
         ((R.Motion | R.Facing) > 100 || F.bCharging || bKicking))
@@ -475,7 +492,8 @@ void AFutMatch::Touch(int32 I, float Dt)
         // Still carrying while slowing down or turning hard, whichever side the ball is on.
         Carry();
     }
-    else if (D < 82 && R.Recovery <= .08f)
+    // A ball dropping off this runner's chest slides down the body instead of bouncing off it.
+    else if (D < 82 && R.Recovery <= .08f && !(R.ChestCooldown > 0 && Gap.Z > 30))
     {
         Record(I);
         P += Normal*(82-D);

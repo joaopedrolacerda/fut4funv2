@@ -154,6 +154,8 @@ namespace FutAnimation
         float ForwardLean = 0, SideLean = 0, ExtraReach = 0;
         // Sprint push-off: crouch before the drive, then the drive itself.
         float BurstCrouch = 0, BurstDrive = 0, BurstLean = 14, BurstDip = 7, BurstArmSwing = 22;
+        // Chest trap: weight of the cushioning pose and its tuning.
+        float Chest = 0, ChestLean = 14, ChestDip = 6, ChestArms = 32;
         FVector BootTarget = FVector::ZeroVector;
         bool bNative = false;
         bool bHasFutClips = false;
@@ -256,16 +258,18 @@ namespace FutAnimation
                 {
                     const auto Hip = Pose.GetBoneContainer().MakeCompactPoseIndex(FMeshPoseBoneIndex(Pelvis));
                     if (Hip.GetInt() != INDEX_NONE)
-                        Pose[Hip].AddToTranslation(FVector(0.f, 4.f * BurstDrive,
-                            Lift - 5.f * Landing - BurstDip * (BurstCrouch + .4f * BurstDrive)));
+                        Pose[Hip].AddToTranslation(FVector(0.f, 4.f * BurstDrive - 3.f * Chest,
+                            Lift - 5.f * Landing - BurstDip * (BurstCrouch + .4f * BurstDrive) - ChestDip * Chest));
                 }
-                // Negative flex tips the torso forward. Keep the eyes on the play.
-                Rotate(Pose, TEXT("spine_01"), ForwardLean - 7.f * Landing - BurstLean * (.35f * BurstCrouch + BurstDrive), SideLean);
-                Rotate(Pose, TEXT("spine_03"), -.3f * BurstLean * BurstDrive, 0., LookYaw * .22);
-                Rotate(Pose, TEXT("neck_01"), LookPitch + .75f * BurstLean * BurstDrive, 0., LookYaw * .55);
-                // Drive the arms in opposition, like a sprinter leaving the blocks.
-                Rotate(Pose, TEXT("upperarm_l"), BurstArmSwing * BurstDrive);
-                Rotate(Pose, TEXT("upperarm_r"), -BurstArmSwing * BurstDrive);
+                // Negative flex tips the torso forward. Keep the eyes on the play. On a chest
+                // trap the trunk leans back, the chest pushes out and the head watches the ball down.
+                Rotate(Pose, TEXT("spine_01"), ForwardLean - 7.f * Landing - BurstLean * (.35f * BurstCrouch + BurstDrive)
+                    + ChestLean * Chest, SideLean);
+                Rotate(Pose, TEXT("spine_03"), -.3f * BurstLean * BurstDrive + .7f * ChestLean * Chest, 0., LookYaw * .22);
+                Rotate(Pose, TEXT("neck_01"), LookPitch + .75f * BurstLean * BurstDrive - 1.4f * ChestLean * Chest, 0., LookYaw * .55);
+                // Drive the arms in opposition, like a sprinter leaving the blocks; spread them for a chest trap.
+                Rotate(Pose, TEXT("upperarm_l"), BurstArmSwing * BurstDrive, -ChestArms * Chest);
+                Rotate(Pose, TEXT("upperarm_r"), -BurstArmSwing * BurstDrive, ChestArms * Chest);
                 Rotate(Pose, TEXT("lowerarm_l"), .5f * BurstArmSwing * BurstDrive);
                 Rotate(Pose, TEXT("lowerarm_r"), .5f * BurstArmSwing * BurstDrive);
                 ReachBoot(Pose, false, FVector(15, 7, 13 + LeftStep), IK * Plant * (1.f - Air) * .65f);
@@ -296,13 +300,13 @@ namespace FutAnimation
                 if (Hip.GetInt() != INDEX_NONE)
                 {
                     const float Sink = 67 * Ground + 5 * Plant + 8 * Settle + 3 * Control + 5 * SlideBrake
-                        + BurstDip * (BurstCrouch + .4f * BurstDrive);
+                        + BurstDip * (BurstCrouch + .4f * BurstDrive) + ChestDip * Chest;
                     Pose[Hip].AddToTranslation(FVector(Shift, 5 * Follow - 5 * SlidePose + 4 * BurstDrive, Lift - Sink));
                 }
             }
             Rotate(Pose, TEXT("pelvis"), 76 * SlidePose + 77 * FallPose, 3 * Load + 5 * SlidePose, 10 * Load - 12 * Follow - 8 * SlidePose);
             Rotate(Pose, TEXT("spine_01"), ForwardLean - 6 * Carry - 6 * Guard - 9 * Landing - 11 * SlideBrake
-                - BurstLean * (.35f * BurstCrouch + BurstDrive), SideLean - 3 * Side * Block, 5 * Load - 6 * Follow);
+                - BurstLean * (.35f * BurstCrouch + BurstDrive) + ChestLean * Chest, SideLean - 3 * Side * Block, 5 * Load - 6 * Follow);
             Rotate(Pose, TEXT("spine_03"), -42 * SlidePose - 8 * FallPose - 9 * Follow + 11 * Volley - 4 * Control, 7 * Open - 8 * Side * Block, 12 * Load - 17 * Follow + LookYaw * .24);
             Rotate(Pose, TEXT("neck_01"), -17 * SlidePose - 19 * FallPose + LookPitch, 0, -10 * Load + 15 * Follow + LookYaw * .56);
             Rotate(Pose, TEXT("thigh_r"), Swing + 6 * SlidePose + 18 * Settle + 10 * TapR + 8 * Control, 5 * Open + 6 * Guard + 6 * SlidePose, 9 * Control);
@@ -538,6 +542,17 @@ void UFutAnimInstance::NativeUpdateAnimation(float Dt)
     Proxy.BurstCrouch = Burst * FMath::SmoothStep(0.f, .05f, BurstAge) * (1.f - FMath::SmoothStep(.06f, .15f, BurstAge));
     Proxy.BurstDrive = Burst * FMath::SmoothStep(.04f, .12f, BurstAge) * (1.f - FMath::SmoothStep(.2f, .55f, BurstAge));
     BurstWeight = FMath::Max(Proxy.BurstCrouch, Proxy.BurstDrive);
+    // Each new chest trap: lean back to meet the ball, hold while it drops, then recover.
+    if (!bChestSeeded || SlideRemaining > 0 || FallRemaining > 0) ChestAge = 10;
+    else if (Athlete->ChestCount != LastChestCount) ChestAge = 0;
+    else ChestAge += Dt;
+    LastChestCount = Athlete->ChestCount;
+    bChestSeeded = true;
+    ChestWeight = Standing * FMath::SmoothStep(0.f, .07f, ChestAge) * (1.f - FMath::SmoothStep(.22f, .5f, ChestAge));
+    Proxy.Chest = ChestWeight;
+    Proxy.ChestLean = ChestLean;
+    Proxy.ChestDip = ChestDip;
+    Proxy.ChestArms = ChestArms;
     Proxy.BurstLean = BurstLean;
     Proxy.BurstDip = BurstDip;
     Proxy.BurstArmSwing = BurstArmSwing;

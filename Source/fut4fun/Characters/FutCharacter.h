@@ -44,6 +44,8 @@ public:
     UPROPERTY(Replicated) float BallTap = 0;
     // Incremented on every sprint burst so clients can replay the push-off pose.
     UPROPERTY(Replicated, BlueprintReadOnly) uint8 BurstCount = 0;
+    // Incremented on every chest trap so clients can replay the cushioning pose.
+    UPROPERTY(Replicated, BlueprintReadOnly) uint8 ChestCount = 0;
     UPROPERTY(Replicated, BlueprintReadOnly) FVector RunVelocity = FVector::ZeroVector;
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite) TObjectPtr<USkeletalMesh> Manny;
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite) TObjectPtr<USkeletalMesh> Quinn;
