@@ -296,8 +296,12 @@ void UFutMenuWidget::Refresh()
         Button("Mode",TEXT("Partida    /    ")+Mode);
         if (Rules.bKnockout) Label(KnockoutRule,13,Light);
         Label(TEXT("REDE LOCAL"),13,Muted);
+#if FUT_WEB
+        Label(TEXT("Salas online ainda não funcionam no navegador. Use a versão para Windows."),13,Light);
+#else
         Button("Create",TEXT("Criar sala    /    Até 8 jogadores"));
         Button("Join",TEXT("Entrar com convite"));
+#endif
         Label(TEXT("MEU JOGO"),13,Muted);
         Button("Locker",TEXT("Vestiário    /    ")+(S->P1.bCustom ? S->P1.DisplayName.Left(12) : Athlete(S->P1.RosterIndex)));
         Button("Settings",TEXT("Configurações"));

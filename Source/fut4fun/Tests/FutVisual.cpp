@@ -353,6 +353,9 @@ struct FRun
                 Send(Client,EKeys::W,IE_Released);
                 Send(Client,EKeys::LeftShift,IE_Released);
                 Send(Client,EKeys::D,IE_Pressed);
+                // The stride check below is for running without the ball: carrying it now keeps it
+                // at the boots, and the touches would read as extra footfalls.
+                Match->Snapshot.Ball = Match->Athletes[0]->GetActorLocation() * FVector(1,1,0) + FVector(0,-1500,AFutBall::Radius);
                 SideView = World->SpawnActor<ACameraActor>();
                 SideView->GetCameraComponent()->SetFieldOfView(47.f);
                 PC->SetViewTarget(SideView.Get());
@@ -374,7 +377,8 @@ struct FRun
                     if (!bWasPlanted && Toe.Z < 4.)
                     {
                         if (LastSupport >= 0. && Now - LastSupport < .4)
-                            return Finish(World, false, TEXT("left boot planted twice in under 400 ms"));
+                            return Finish(World, false, *FString::Printf(TEXT("left boot planted twice in under 400 ms (ball %.0f cm away)"),
+                                (Ball->GetActorLocation() - Player->GetActorLocation()).Size2D()));
                         LastSupport = Now;
                         bWasPlanted = true;
                     }

@@ -8,7 +8,11 @@
 #include "Interfaces/IPv4/IPv4Address.h"
 #include "SocketSubsystem.h"
 #include "IPAddress.h"
+#if FUT_WEB
+static const TCHAR* const WebRoomsUnavailable = TEXT("Salas online ainda não funcionam no navegador. Use a versão para Windows.");
+#else
 #include "WebSocketNetDriver.h"
+#endif
 
 void UFutSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
@@ -50,6 +54,9 @@ void UFutSessionSubsystem::SetTunnelStatus(const FString& Status)
 void UFutSessionSubsystem::Host()
 {
     if (bPlaying || GetWorld()->GetNetMode() != NM_Standalone) return;
+#if FUT_WEB
+    Fail(WebRoomsUnavailable);
+#else
     GetMutableDefault<UWebSocketNetDriver>()->WebSocketPort = GamePort;
     FURL URL;
     URL.Port = GamePort;
@@ -62,7 +69,7 @@ void UFutSessionSubsystem::Host()
         auto IsPrivateLan = [](uint32 RawIP) -> bool
         {
             const uint8 A = (RawIP >> 24) & 0xff, B = (RawIP >> 16) & 0xff;
-            return A == 192 && B == 168 || A == 10 || (A == 172 && B >= 16 && B <= 31);
+            return (A == 192 && B == 168) || A == 10 || (A == 172 && B >= 16 && B <= 31);
         };
         for (const auto& Addr : Adapters)
         {
@@ -105,16 +112,22 @@ void UFutSessionSubsystem::Host()
             Weak->TunnelStatus = TEXT("Só rede local: ") + Error;
             Weak->OnRoomChanged.Broadcast();
         });
+#endif
 }
 void UFutSessionSubsystem::Travel(const FString& Address, int32 Port, const FString& Token)
 {
+#if !FUT_WEB
     // WebSocketNetDriver connects to its configured WebSocketPort, not to the URL's port.
     GetMutableDefault<UWebSocketNetDriver>()->WebSocketPort = Port;
+#endif
     GetWorld()->GetFirstPlayerController()->ClientTravel(FString::Printf(TEXT("%s:%d?Invite=%s"), *Address, Port, *Token), TRAVEL_Absolute);
 }
 void UFutSessionSubsystem::Join(const FString& Code)
 {
     if (bPlaying || GetWorld()->GetNetMode() != NM_Standalone) return;
+#if FUT_WEB
+    Fail(WebRoomsUnavailable);
+#else
     FString Endpoint, Token, Address, Port;
     FGuid Guid;
     if (!Code.TrimStartAndEnd().Split(TEXT("#"), &Endpoint, &Token) || !FGuid::ParseExact(Token.TrimStartAndEnd(), EGuidFormats::Digits, Guid))
@@ -160,6 +173,7 @@ void UFutSessionSubsystem::Join(const FString& Code)
             Weak->OnRoomChanged.Broadcast();
             Weak->Fail(Error);
         });
+#endif
 }
 void UFutSessionSubsystem::UpdateProfile()
 {

@@ -25,3 +25,4 @@ Dist/
 *.blend1
 Thumbs.db
 .DS_Store
+Build/Wasm/

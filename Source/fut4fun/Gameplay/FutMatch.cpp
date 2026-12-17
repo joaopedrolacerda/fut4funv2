@@ -392,18 +392,17 @@ void AFutMatch::Touch(int32 I, float Dt)
     // turns and changes of pace do not leave it behind, and trap it on a stop.
     auto Carry = [&]()
     {
-        const FVector Relative = Velocity - R.Motion;
-        const float Grip = 1.f - FMath::Exp(-12.f * Dt);
-        Velocity += Right * ((-Lateral * 5.f - (Relative | Right)) * Grip);
-        const float Pull = Relative | R.Facing;
-        if (Ahead > 110 && Pull > 0) Velocity -= R.Facing * (Pull * Grip);
-        if (R.Motion.Size2D() < 160)
-        {
-            const FVector Stop = R.Position + R.Facing*58 + FVector(0,0,P.Z);
-            const FVector Settle = R.Motion + ((Stop-P)*6.).GetClampedToMaxSize(300.);
-            Velocity = FMath::Lerp(Velocity, Settle, double(Grip));
-        }
-        Velocity.Z = FMath::Min(Velocity.Z, 0.);
+        // A ball rolling in front of a moving carrier is left to the footfall touches.
+        const bool bRunning = R.Motion.Size2D() > 160;
+        if (bRunning && Ahead > 30 && Ahead < 115 && FMath::Abs(Lateral) < .6f * Ahead) return;
+        // Otherwise (a turn, a stop, a ball beside or behind the boots) bring it to the
+        // pocket in front of the feet at the carrier's own speed, keeping its momentum.
+        const FVector Pocket = R.Position + R.Facing * (bRunning ? 62. : 58.) + FVector(0,0,P.Z);
+        FVector Desired = R.Motion + ((Pocket - P) * 7.).GetClampedToMaxSize(700.);
+        Desired.Z = FMath::Min(Velocity.Z, 0.);
+        Velocity = FMath::Lerp(Velocity, Desired, double(1.f - FMath::Exp(-10.f * Dt)));
+        // Keep counting as the carrier while the ball is at the feet, even between touches.
+        if (D < 110) R.Possess = FMath::Max(R.Possess, .3f);
     };
     if (bKicking && R.Windup <= 0 && D < 158)
     {
@@ -471,9 +470,9 @@ void AFutMatch::Touch(int32 I, float Dt)
         else if (R.Possess > 0 && !F.bCharging) Carry();
     }
     else if (R.Possess > 0 && !F.bCharging && R.Position.Z <= 0 && R.Recovery <= 0 && P.Z < 48
-        && D < 150 && (Normal | R.Facing) > -.3 && Velocity.Size() < 1250)
+        && D < 150 && Velocity.Size() < 1250)
     {
-        // Still carrying while slowing down or turning hard: keep the ball close.
+        // Still carrying while slowing down or turning hard, whichever side the ball is on.
         Carry();
     }
     else if (D < 82 && R.Recovery <= .08f)
