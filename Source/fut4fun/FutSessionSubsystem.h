@@ -1,0 +1,41 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Subsystems/GameInstanceSubsystem.h"
+#include "FutTypes.h"
+#include "FutSessionSubsystem.generated.h"
+
+UCLASS()
+class FUT4FUN_API UFutSessionSubsystem : public UGameInstanceSubsystem
+{
+    GENERATED_BODY()
+public:
+    virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+    virtual void Deinitialize() override;
+    UPROPERTY(BlueprintReadWrite) FFutMatchSettings Settings;
+    UPROPERTY(BlueprintReadWrite) FFutPlayerProfile P1;
+    UPROPERTY(BlueprintReadWrite) FFutPlayerProfile P2;
+    UPROPERTY(BlueprintReadOnly) TArray<FFutPlayerProfile> Players;
+    UPROPERTY(BlueprintReadOnly) int32 LocalSeat = 0;
+    UPROPERTY(BlueprintReadOnly) bool bPlaying = false;
+    UPROPERTY(BlueprintReadWrite) bool bLockCursor = false;
+    UPROPERTY(BlueprintReadWrite) bool bCrowd = true;
+    UPROPERTY(BlueprintReadWrite) float Volume = 1.f;
+    UPROPERTY(BlueprintReadOnly) FString Invite;
+    UPROPERTY(BlueprintReadOnly) FString LastError;
+    UPROPERTY(BlueprintAssignable) FFutRoomChanged OnRoomChanged;
+    UPROPERTY(BlueprintAssignable) FFutRoomFailed OnRoomFailed;
+    UPROPERTY(BlueprintAssignable) FFutMatchStarted OnMatchStarted;
+    UPROPERTY(BlueprintAssignable) FFutInterrupted OnInterrupted;
+    UPROPERTY(BlueprintAssignable) FFutRedirected OnRedirected;
+    UPROPERTY(BlueprintAssignable) FFutPacketReceived OnPacketReceived;
+    UPROPERTY(BlueprintAssignable) FFutLeaveMatch OnLeaveMatch;
+    UFUNCTION(BlueprintCallable) void Host();
+    UFUNCTION(BlueprintCallable) void Join(const FString& Code);
+    UFUNCTION(BlueprintCallable) void StartMatch(EFutMode Mode);
+    UFUNCTION(BlueprintCallable) void Leave();
+    UFUNCTION(BlueprintCallable) void UpdateProfile();
+    void SyncRoom();
+    void Fail(const FString& Reason);
+private:
+    void NetworkFailure(UWorld* World, UNetDriver* Driver, ENetworkFailure::Type Kind, const FString& Reason);
+};

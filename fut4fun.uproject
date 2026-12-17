@@ -1,0 +1,72 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.9",
+  "Category": "",
+  "Description": "",
+  "Plugins": [
+    {
+      "Name": "ModelingToolsEditorMode",
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
+    },
+    {
+      "Name": "Landmass",
+      "Enabled": true
+    },
+    {
+      "Name": "InEditorDocumentation",
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ],
+      "PlatformAllowList": [
+        "Win64",
+        "Mac",
+        "Linux"
+      ]
+    },
+    {
+      "Name": "AIAssistant",
+      "Enabled": true
+    },
+    {
+      "Name": "EnhancedInput",
+      "Enabled": true
+    },
+    {
+      "Name": "CommonUI",
+      "Enabled": true
+    },
+    {
+      "Name": "ControlRig",
+      "Enabled": true
+    },
+    {
+      "Name": "FullBodyIK",
+      "Enabled": true
+    },
+    {
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ],
+      "Name": "PythonScriptPlugin"
+    },
+    {
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ],
+      "Name": "EditorScriptingUtilities"
+    }
+  ],
+  "Modules": [
+    {
+      "Type": "Runtime",
+      "LoadingPhase": "Default",
+      "Name": "fut4fun"
+    }
+  ]
+}

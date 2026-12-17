@@ -1,0 +1,27 @@
+# Unreal Engine generated folders
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+Build/Windows/
+Plugins/**/Binaries/
+Plugins/**/Intermediate/
+
+# Packaged builds (shipped via GitHub Releases)
+Dist/
+
+# IDE / project files
+.vs/
+.vscode/
+.idea/
+*.sln
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+
+# Misc
+*.blend1
+Thumbs.db
+.DS_Store

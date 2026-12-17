@@ -1,0 +1,20 @@
+# Fundação UE 5.9
+
+Ler FutTypes.h, FutSessionSubsystem.h, FutPlayerController.h e FutUpdateSubsystem.h. Includes relativos a Source/fut4fun. O módulo é fut4fun, macro FUT4FUN_API. O jogo inicia em /Engine/Maps/Entry vazio, sem pawn. O mapa demo original permanece como EditorStartupMap. Usar Standalone com Entry ou executar o projeto com -game.
+
+## Gameplay
+
+* Fornecer Gameplay/FutMatch.h AFutMatch com void SubmitInput(int32 Index, const FFutPlayerInput& Frame) e void RestartIfFinished(). É criado no servidor pelo subsistema, após preencher Players e Settings. BeginPlay servidor cria campo, bola, atletas. Replica aos clientes inclusive arena e placar, movimentos, dados para HUD. Para o HUD definir UPROPERTY(BlueprintReadOnly) FFutMatchSnapshot Snapshot, TArray<TObjectPtr<AFutCharacter>> Athletes e em AFutCharacter float Energy (0–1), float SlideCooldown (segundos), int32 Goals, Shots, Saves. Não depender do HUD. Garantir AFutMatch, AFutBall e jogadores relevantes aos clientes. 
+* SubmitInput recebe em coordenadas UE mundo X,Y já relativas à câmera, P2 eixos fixos com Aim zero significando frente do atleta. Acumular pulsos bJump, bSlide e bShoot até o tick físico, guardar potência 0–1, direção e lob na soltura, mesmo com frames subsequentes sem pulsos. Validar cooldown, estado e força no servidor. Seat começa em 0. Azul Team=0.
+* Gameplay/FutBall.h AFutBall : public AActor, public IFutFocusable com FVector GetFocusPoint_Implementation() const override e bloqueio Visibility. Camera/OrbitalFocusCameraRig.h AOrbitalFocusCameraRig com void FocusOn(AActor* Target) aceitando nullptr para desfocar. PC local cria uma única instância em BeginPlay antes da partida e faz blend inicial. Sem outro SetViewTarget. Rig localiza AFutMatch e bola dinamicamente, usa S->LocalSeat e PC->bCharging, Power, bPlayerCamera. Antes de haver partida manter câmera de apresentação. Rig não cria HUD. 
+* Áudio desacoplado. UI/Systems deve fornecer Systems/FutAudioSubsystem.h UFutAudioSubsystem com void PlayImpact(float Speed, bool bPost) em cm/s e void PlayGoal(). Gameplay pode chamar no cliente via multicast.
+
+## UI e sistemas
+
+* Fornecer UI/FutHUD.h AFutHUD. Usar UMG funcional nativo para menus e partida mesmo sem BP. Encontrar AFutMatch por TActorIterator, tolerar ausência durante replicação. Usar os nomes de HUD acima. Definir áudio conforme contrato. Dados Save devem preencher Settings, P1, P2, bLockCursor, bCrowd e Volume antes do início sem sobrescrever sala online no travel. Ligar OnPreferencesChanged para salvar F2 e M, OnPauseChanged para pausa Esc. PC já processa F1, M, Q, R, F2, Esc, clique, P2, movimento. Ao iniciar chamar PC->ApplyCursor() e devolver foco ao viewport. S->OnMatchStarted ou S->bPlaying para entrada tardia. GameAndUI sempre. 
+* S = GetGameInstance()->GetSubsystem<UFutSessionSubsystem>(). S->StartMatch(EFutMode::Training/Local), Host(), Join(Code), StartMatch(EFutMode::Host), Leave() recarrega Entry. S->UpdateProfile() após mudar P1.Team ou visual no lobby, inclusive para sincronizar Settings do host. S->Invite no formato IPv4:7777#32hex, UDP LAN Unreal somente. Sem túnel WebSocket, migração automática de host ou redirecionamento. Clients recebem estado via ClientRoom. OnRoomChanged, OnRoomFailed, LastError. Check() e OpenRelease() via UFutUpdateSubsystem, instalação automática desabilitada. 
+* Exportar Tools/Data/DT_Roster.csv (Name,DisplayName,Skin,Hair,Accent) formato UE FLinearColor. Configurar DPI em Config/DefaultEngine.ini se necessário. 
+
+## Automação
+
+Raiz /Game/Fut4Fun. DT_Roster em /Game/Fut4Fun/Data a partir de Tools/Data/DT_Roster.csv struct /Script/fut4fun.FutRosterRow. Crie /Game/Fut4Fun/Input/IMC_Fut, IA_Shoot (LeftMouseButton e Gamepad_RightTrigger), IA_CancelFocus (Escape e Gamepad_FaceButton_Right), Bool, mais ações adicionais conforme especificação. Runtime cria contexto equivalente para as duas ações, lê demais teclas pelo PC. Derivados BP em /Game/Fut4Fun/Blueprints. Entradas C++ nativas funcionam independentemente de binários gerados. Alinhar nomes de sons com UI. Não trocar o GameMode ou mapa via scripts sem explicitar.
