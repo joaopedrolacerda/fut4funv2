@@ -33,6 +33,7 @@ struct FRun
     float Narrow = 0;
     FVector WidePosition = FVector::ZeroVector;
     int32 Stage = 0;
+    uint8 BurstsBefore = 0;
     bool bMovedWhileCharging = false;
     TWeakObjectPtr<ACameraActor> SideView;
     int32 Samples = 0;
@@ -145,14 +146,14 @@ struct FRun
                     Next = Now + 1.5;
                     return;
                 }
-                Score.Ball = FVector(3650,0,24);
+                Score.Ball = FVector(3650,0,AFutBall::Radius);
                 ++Stage;
                 Next = Now + .35;
                 return;
             }
             if (Match->Snapshot.Countdown > 0.f)
             {
-                if (!Ball->GetActorLocation().Equals(FVector(0,0,24), .1))
+                if (!Ball->GetActorLocation().Equals(FVector(0,0,AFutBall::Radius), .1))
                     return Finish(World, false, TEXT("ball moved before kickoff"));
                 Capture(*FString::Printf(TEXT("Countdown%d.png"), FMath::CeilToInt(Match->Snapshot.Countdown / FFutMatchSnapshot::CountdownBeat)));
                 Next = Now + FFutMatchSnapshot::CountdownBeat;
@@ -338,11 +339,15 @@ struct FRun
             case 16:
                 if (Match->Athletes[0]->GetMesh()->GetSocketLocation(TEXT("pelvis")).Z < 70)
                     return Finish(World, false, TEXT("failed to stand up"));
+                BurstsBefore = Match->Athletes[0]->BurstCount;
                 Send(Client,EKeys::LeftShift,IE_Pressed);
                 Send(Client,EKeys::W,IE_Pressed);
-                Next = Now + .4;
+                // Let the push-off surge settle back to the steady sprint pace.
+                Next = Now + .9;
                 break;
             case 17:
+                if (Match->Athletes[0]->BurstCount == BurstsBefore)
+                    return Finish(World, false, TEXT("sprint did not push off"));
                 if (!FMath::IsNearlyEqual(float(Match->Athletes[0]->RunVelocity.Size2D()), AFutCharacter::SprintSpeed, 25.f))
                     return Finish(World, false, TEXT("unexpected sprint speed"));
                 Send(Client,EKeys::W,IE_Released);

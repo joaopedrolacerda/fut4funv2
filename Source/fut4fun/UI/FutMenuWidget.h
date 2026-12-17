@@ -66,6 +66,11 @@ private:
     FString DraftName;
     FString DraftNumber;
     UPROPERTY() TObjectPtr<class UEditableTextBox> NumberField;
+    UPROPERTY() TObjectPtr<class USlider> VolumeSlider;
+    UPROPERTY() TObjectPtr<class UTextBlock> VolumeValue;
+    UFUNCTION() void ChangeVolume(float Value);
+    UFUNCTION() void CommitVolume();
+    void VolumeBar();
     UFUNCTION() void UpdateName(const FText& Text);
     UFUNCTION() void UpdateNumber(const FText& Text);
     void PlayerEditor(const FFutPlayerProfile& Player);

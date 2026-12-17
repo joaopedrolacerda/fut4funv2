@@ -36,7 +36,11 @@ private:
         float Idle = 0, Rest = 0, Jump = 0, Windup = 0, Recovery = 0, Charge = 0;
         float Pace = 0; // Set by the movement step before ball contact.
         float TapDelay = 0;
-        bool bConnected = false, bTired = false, bHigh = false;
+        // Sprint burst: remaining push-off time and the wait before another one.
+        float Burst = 0, BurstCooldown = 0;
+        // Time left in which the runner still counts as carrying the ball.
+        float Possess = 0;
+        bool bConnected = false, bTired = false, bHigh = false, bWasFast = false;
     };
     TArray<FRunner> Runners;
     TMap<FIntPoint, float> Locks;

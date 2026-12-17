@@ -12,6 +12,10 @@ public:
     AFutCharacter();
     static constexpr float RunSpeed = 550.f;
     static constexpr float SprintSpeed = 800.f;
+    // Shift push-off: duration, extra top speed and the wait before the next one.
+    static constexpr float BurstTime = .38f;
+    static constexpr float BurstBoost = .2f;
+    static constexpr float BurstCooldown = 1.1f;
     static constexpr float StrikeTime = .075f;
     static constexpr float TapDuration = .13f;
     // MF_Unarmed_Jog_Fwd reaches furthest forward just before foot plant.
@@ -38,6 +42,8 @@ public:
     UPROPERTY(Replicated) float StrideCycles = 0;
     // Remaining contact time, positive for the right foot and negative for the left.
     UPROPERTY(Replicated) float BallTap = 0;
+    // Incremented on every sprint burst so clients can replay the push-off pose.
+    UPROPERTY(Replicated, BlueprintReadOnly) uint8 BurstCount = 0;
     UPROPERTY(Replicated, BlueprintReadOnly) FVector RunVelocity = FVector::ZeroVector;
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite) TObjectPtr<USkeletalMesh> Manny;
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite) TObjectPtr<USkeletalMesh> Quinn;

@@ -83,7 +83,7 @@ void AFutMatch::RestartIfFinished()
 void AFutMatch::Kickoff()
 {
     Snapshot.GoalPause = 0;
-    Snapshot.Ball = FVector(0,0,24);
+    Snapshot.Ball = FVector(0,0,AFutBall::Radius);
     if (Ball) Ball->SetActorLocation(Snapshot.Ball);
     Velocity = FVector::ZeroVector;
     Locks.Reset();
@@ -215,7 +215,19 @@ void AFutMatch::Move(int32 I, float Dt)
         F = {};
     }
     const bool bFast = F.bSprint && !Wish.IsNearlyZero() && !R.bTired && A->Energy > 0 && A->Down <= 0 && A->Slide <= 0;
-    R.Pace = bFast ? AFutCharacter::SprintSpeed : AFutCharacter::RunSpeed;
+    R.Burst = bFast ? FMath::Max(0.f, R.Burst - Dt) : 0.f;
+    R.BurstCooldown = FMath::Max(0.f, R.BurstCooldown - Dt);
+    // Pressing sprint pushes off: a short surge of acceleration above sprint pace.
+    if (bFast && !R.bWasFast && R.BurstCooldown <= 0 && R.Position.Z <= 0 && A->Energy >= .1f)
+    {
+        R.Burst = AFutCharacter::BurstTime;
+        R.BurstCooldown = AFutCharacter::BurstCooldown;
+        A->Energy = FMath::Max(0.f, A->Energy - .05f);
+        ++A->BurstCount;
+    }
+    R.bWasFast = bFast;
+    const float Surge = FMath::SmoothStep(0.f, AFutCharacter::BurstTime, R.Burst);
+    R.Pace = bFast ? AFutCharacter::SprintSpeed * (1.f + AFutCharacter::BurstBoost * Surge) : AFutCharacter::RunSpeed;
     if (bFast)
     {
         R.Rest = 1.2f;
@@ -241,7 +253,7 @@ void AFutMatch::Move(int32 I, float Dt)
     else
     {
         const bool bMoving = !Wish.IsNearlyZero();
-        const float Response = bMoving ? 12.f : 21.f;
+        const float Response = bMoving ? 12.f + 16.f * Surge : 21.f;
         R.Motion = FMath::Lerp(R.Motion, Wish * R.Pace, 1.f - FMath::Exp(-Response * Dt));
         if (!bMoving && R.Motion.IsNearlyZero(1.f)) R.Motion = FVector::ZeroVector;
         if (bMoving)
@@ -253,10 +265,11 @@ void AFutMatch::Move(int32 I, float Dt)
     }
     R.Position += R.Motion*Dt;
     R.TapDelay = FMath::Max(0.f, R.TapDelay - Dt);
+    R.Possess = FMath::Max(0.f, R.Possess - Dt);
     A->BallTap = FMath::FInterpConstantTo(A->BallTap, 0.f, Dt, 1.f);
     if (A->Slide <= 0 && A->Down <= 0)
         A->StrideCycles = FMath::Fmod(A->StrideCycles + Dt * AFutCharacter::Cadence(R.Motion.Size2D()), 6.f);
-    else R.TapDelay = A->BallTap = 0;
+    else R.TapDelay = A->BallTap = R.Possess = 0;
 }
 
 void AFutMatch::Fall(int32 I, FVector Away, float Hit)
@@ -269,7 +282,7 @@ void AFutMatch::Fall(int32 I, FVector Away, float Hit)
     R.Facing = -Away;
     R.Input = {};
     A->Down = 1.12f;
-    R.TapDelay = A->BallTap = 0;
+    R.TapDelay = A->BallTap = R.Possess = R.Burst = 0;
 }
 
 void AFutMatch::Collide(int32 I, int32 J)
@@ -323,6 +336,9 @@ void AFutMatch::Record(int32 I)
         TrailOwner.Reset();
         TrailSeat = INDEX_NONE;
     }
+    // Any touch takes the ball away from whoever was carrying it.
+    for (int32 J = 0; J < Runners.Num(); ++J)
+        if (J != I) Runners[J].Possess = 0;
     const int32 Team = Athletes[I]->Profile.Team;
     LastTouch[Team] = I;
     if (DangerTime > 0 && DangerTeam != Team && FMath::Abs(Snapshot.Ball.X-(Team ? 3600 : -3600)) < 1400)
@@ -366,6 +382,29 @@ void AFutMatch::Touch(int32 I, float Dt)
     A->Swing = bKicking ? 1-R.Windup/AFutCharacter::StrikeTime : R.Recovery/.36f;
     if (Gap.Z > 165 || Gap.Z < -28) return;
     const FVector Normal = D > .1 ? Gap.GetSafeNormal2D() : R.Facing;
+    // A ball close to the boots can be taken from a wider angle, and a carrier
+    // keeps it while turning instead of bumping it away with the body.
+    const double Cone = R.Possess > 0 ? (D < 100 ? -.1 : .35) : (D < 90 ? .25 : .66);
+    const FVector Right(-R.Facing.Y,R.Facing.X,0);
+    const float Lateral = Gap | Right;
+    const float Ahead = Gap | R.Facing;
+    // Between touches, steer the rolling ball back onto the carrier's line so
+    // turns and changes of pace do not leave it behind, and trap it on a stop.
+    auto Carry = [&]()
+    {
+        const FVector Relative = Velocity - R.Motion;
+        const float Grip = 1.f - FMath::Exp(-12.f * Dt);
+        Velocity += Right * ((-Lateral * 5.f - (Relative | Right)) * Grip);
+        const float Pull = Relative | R.Facing;
+        if (Ahead > 110 && Pull > 0) Velocity -= R.Facing * (Pull * Grip);
+        if (R.Motion.Size2D() < 160)
+        {
+            const FVector Stop = R.Position + R.Facing*58 + FVector(0,0,P.Z);
+            const FVector Settle = R.Motion + ((Stop-P)*6.).GetClampedToMaxSize(300.);
+            Velocity = FMath::Lerp(Velocity, Settle, double(Grip));
+        }
+        Velocity.Z = FMath::Min(Velocity.Z, 0.);
+    };
     if (bKicking && R.Windup <= 0 && D < 158)
     {
         // Aim the shot independently of the planted foot. Snapping the whole
@@ -380,7 +419,7 @@ void AFutMatch::Touch(int32 I, float Dt)
             DangerTime = 2.2f;
         }
         Velocity = ShotDirection * (700+(R.bHigh ? 1300 : 2300)*R.Charge);
-        Velocity.Z = R.bHigh ? 500+700*R.Charge : 70+230*R.Charge;
+        Velocity.Z = R.bHigh ? 650+900*R.Charge : 70+230*R.Charge;
         // Only the shooter's connection receives the effect. Both keyboard
         // seats use the same local viewport in a shared-screen duel.
         for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
@@ -396,17 +435,14 @@ void AFutMatch::Touch(int32 I, float Dt)
         R.Recovery = .36f;
     }
     else if (R.Position.Z <= 0 && R.Recovery <= 0 && P.Z < 48 && D < 125 &&
-        (Normal | R.Facing) > .66 && Velocity.Size() < 1250 && (Velocity | R.Facing) > -350 &&
+        (Normal | R.Facing) > Cone && Velocity.Size() < 1250 && (Velocity | R.Facing) > -350 &&
         ((R.Motion | R.Facing) > 100 || F.bCharging || bKicking))
     {
-        const FVector Right(-R.Facing.Y,R.Facing.X,0);
         const float Speed = R.Motion.Size2D();
-        const float Lateral = Gap | Right;
-        const float Ahead = Gap | R.Facing;
         if (bKicking || (F.bCharging && Speed <= 100))
         {
             // Set the ball up just outside the plant foot, without moving it on release.
-            const FVector Pocket = R.Position + R.Facing*61 + Right*12 + FVector(0,0,24);
+            const FVector Pocket = R.Position + R.Facing*61 + Right*12 + FVector(0,0,AFutBall::Radius);
             const FVector Desired = R.Motion + ((Pocket-P)*9.).GetClampedToMaxSize(320.);
             Velocity = FMath::VInterpConstantTo(Velocity, Desired, Dt, 4200.f);
             Record(I);
@@ -428,9 +464,17 @@ void AFutMatch::Touch(int32 I, float Dt)
             Velocity = R.Motion + R.Facing * Push + Right * ((Side - Lateral) / Interval);
             Velocity.Z = 0;
             R.TapDelay = Interval;
+            R.Possess = Interval + .4f;
             A->BallTap = bRight ? AFutCharacter::TapDuration : -AFutCharacter::TapDuration;
             Record(I);
         }
+        else if (R.Possess > 0 && !F.bCharging) Carry();
+    }
+    else if (R.Possess > 0 && !F.bCharging && R.Position.Z <= 0 && R.Recovery <= 0 && P.Z < 48
+        && D < 150 && (Normal | R.Facing) > -.3 && Velocity.Size() < 1250)
+    {
+        // Still carrying while slowing down or turning hard: keep the ball close.
+        Carry();
     }
     else if (D < 82 && R.Recovery <= .08f)
     {
@@ -449,26 +493,29 @@ void AFutMatch::Touch(int32 I, float Dt)
 void AFutMatch::Advance(float Dt)
 {
     auto& P = Snapshot.Ball;
+    constexpr double Rad = AFutBall::Radius;
+    // Field walls sit at |Y| = 2200 and the goal lines at |X| = 3600.
+    constexpr double WallY = 2200 - Rad, LineX = 3600 - Rad, ScoredX = 3600 + Rad, Post = Rad + 4;
     Velocity.Z -= 2600*Dt;
     P += Velocity*Dt;
-    if (P.Z <= 24)
+    if (P.Z <= Rad)
     {
-        P.Z = 24;
+        P.Z = Rad;
         Velocity.Z = Velocity.Z < -150 ? -Velocity.Z*.46 : 0;
         Velocity = FMath::VInterpConstantTo(Velocity, FVector::ZeroVector, Dt, 620);
     }
     const FVector Axis(-Velocity.Y,Velocity.X,0);
-    if (Axis.Size() > .01) Ball->AddActorWorldRotation(FQuat(Axis.GetSafeNormal(),Axis.Size()*Dt/24));
-    if (FMath::Abs(P.Y) > 2176)
+    if (Axis.Size() > .01) Ball->AddActorWorldRotation(FQuat(Axis.GetSafeNormal(),Axis.Size()*Dt/Rad));
+    if (FMath::Abs(P.Y) > WallY)
     {
-        P.Y = FMath::Sign(P.Y)*2176;
+        P.Y = FMath::Sign(P.Y)*WallY;
         Velocity.Y = -FMath::Sign(P.Y)*FMath::Abs(Velocity.Y)*.78;
     }
-    if (FMath::Abs(P.X) <= 3576) return;
+    if (FMath::Abs(P.X) <= LineX) return;
     const double Side = FMath::Abs(P.Y)-300, Top = P.Z-240;
-    if (Side < -28 && Top < -28)
+    if (Side < -Post && Top < -Post)
     {
-        if (FMath::Abs(P.X) < 3624) return;
+        if (FMath::Abs(P.X) < ScoredX) return;
         const int32 Team = P.X > 0 ? 0 : 1;
         if (Athletes.IsValidIndex(LastTouch[Team])) ++Athletes[LastTouch[Team]]->Goals;
         int32& Score = Team ? Snapshot.Coral : Snapshot.Blue;
@@ -480,8 +527,8 @@ void AFutMatch::Advance(float Dt)
         Sound(0,false,true);
         return;
     }
-    if (Side <= 28 && Top <= 28 && Velocity.X*P.X > 0) Sound(FMath::Abs(Velocity.X), true, false);
-    P.X = FMath::Sign(P.X)*3576;
+    if (Side <= Post && Top <= Post && Velocity.X*P.X > 0) Sound(FMath::Abs(Velocity.X), true, false);
+    P.X = FMath::Sign(P.X)*LineX;
     Velocity.X = -FMath::Sign(P.X)*FMath::Abs(Velocity.X)*.78;
 }
 

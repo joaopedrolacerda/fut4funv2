@@ -102,7 +102,11 @@ void AOrbitalFocusCameraRig::Tick(float Dt)
         FromStop = Lens->PostProcessSettings.DepthOfFieldFstop;
         FromDistance = Lens->PostProcessSettings.DepthOfFieldFocalDistance;
         Time = 0;
+        LastBurstCount = A->BurstCount;
     }
+    if (A->BurstCount != LastBurstCount) BurstAge = 0;
+    else BurstAge += Dt;
+    LastBurstCount = A->BurstCount;
     if (bFocusing && (!Subject.IsValid() || A->bEliminated)) FocusOn(nullptr);
     FVector P = A->GetActorLocation();
     P.Z = 0;
@@ -168,7 +172,8 @@ void AOrbitalFocusCameraRig::Tick(float Dt)
     }
     SetActorLocationAndRotation(FMath::Lerp(FromLocation,Goal,Weight),
         FQuat::Slerp(FromRotation,(Look-Goal).Rotation().Quaternion(),Weight));
-    Lens->SetFieldOfView(FMath::Lerp(FromFov,Horizontal-(bFocusing ? FovReduction : 0),Weight));
+    const float Kick = bFocusing ? 0.f : BurstFovKick * FMath::SmoothStep(0.f,.08f,BurstAge) * (1-FMath::SmoothStep(.12f,.6f,BurstAge));
+    Lens->SetFieldOfView(FMath::Lerp(FromFov,Horizontal-(bFocusing ? FovReduction : 0),Weight) + Kick);
     auto& PP = Lens->PostProcessSettings;
     PP.DepthOfFieldFstop = FMath::Lerp(FromStop,bFocusing ? FocusAperture : WideAperture,Weight);
     const float FocusDistance = FVector::Distance(Lens->GetComponentLocation(),bFocusing ? Look : BallPos);

@@ -10,6 +10,8 @@ class FUT4FUN_API AFutBall : public AActor, public IFutFocusable
     GENERATED_BODY()
 public:
     AFutBall();
+    // Ball radius in cm. The match simulation and the boot IK size everything from it.
+    static constexpr float Radius = 18.f;
     virtual void BeginPlay() override;
     virtual FVector GetFocusPoint_Implementation() const override { return GetActorLocation(); }
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<class USphereComponent> HitSphere;

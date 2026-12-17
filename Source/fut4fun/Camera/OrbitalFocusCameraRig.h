@@ -40,6 +40,8 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera", meta=(ClampMin="0.25", ClampMax="0.75")) float MenuScreenX = .65f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") float MenuFov = 42.0f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") float DofRate = 8.0f;
+    // Brief widening of the view, in degrees, when the local athlete bursts into a sprint.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") float BurstFovKick = 5.0f;
     // Offsets are expressed in cm along forward, right and world up.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") FVector NearOffset = FVector(-390,175,960);
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") FVector FarOffset = FVector(-590,0,570);
@@ -55,6 +57,8 @@ private:
     FVector FromLocation = FVector::ZeroVector;
     FQuat FromRotation = FQuat::Identity;
     float Yaw = 0, Aim = 0, Time = 0, FromFov = 0, FromStop = 0, FromDistance = 0;
+    float BurstAge = 10;
+    uint8 LastBurstCount = 0;
     bool bFocusing = false, bFollowing = false;
 };
 

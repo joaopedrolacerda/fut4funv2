@@ -152,6 +152,8 @@ namespace FutAnimation
         float Plant = 0, Carry = 0, Control = 0, Guard = 0, Block = 0, Landing = 0, Contact = 0;
         float LookYaw = 0, LookPitch = 0, Side = 0, TapR = 0, TapL = 0, IK = 0, SlideBrake = 0, Volley = 0;
         float ForwardLean = 0, SideLean = 0, ExtraReach = 0;
+        // Sprint push-off: crouch before the drive, then the drive itself.
+        float BurstCrouch = 0, BurstDrive = 0, BurstLean = 14, BurstDip = 7, BurstArmSwing = 22;
         FVector BootTarget = FVector::ZeroVector;
         bool bNative = false;
         bool bHasFutClips = false;
@@ -220,8 +222,9 @@ namespace FutAnimation
                     if (JogRight.IsValid() && RightW > .01f)
                         MixNormalized(LocoPose, JogRight.Get(), JogTime, RightW / SumW, true);
 
-                    ExtendStride(LocoPose.Pose, false, ExtraReach * FwdW);
-                    ExtendStride(LocoPose.Pose, true, ExtraReach * FwdW);
+                    const float Reach = FMath::Min(1.f, ExtraReach + .7f * BurstDrive);
+                    ExtendStride(LocoPose.Pose, false, Reach * FwdW);
+                    ExtendStride(LocoPose.Pose, true, Reach * FwdW);
 
                     for (const auto Bone : Output.Pose.ForEachBoneIndex())
                         Output.Pose[Bone].BlendWith(LocoPose.Pose[Bone], FMath::Clamp(Stride, 0.f, 1.f));
@@ -253,11 +256,18 @@ namespace FutAnimation
                 {
                     const auto Hip = Pose.GetBoneContainer().MakeCompactPoseIndex(FMeshPoseBoneIndex(Pelvis));
                     if (Hip.GetInt() != INDEX_NONE)
-                        Pose[Hip].AddToTranslation(FVector(0.f, 0.f, Lift - 5.f * Landing));
+                        Pose[Hip].AddToTranslation(FVector(0.f, 4.f * BurstDrive,
+                            Lift - 5.f * Landing - BurstDip * (BurstCrouch + .4f * BurstDrive)));
                 }
-                Rotate(Pose, TEXT("spine_01"), ForwardLean - 7.f * Landing, SideLean);
-                Rotate(Pose, TEXT("spine_03"), 0., 0., LookYaw * .22);
-                Rotate(Pose, TEXT("neck_01"), LookPitch, 0., LookYaw * .55);
+                // Negative flex tips the torso forward. Keep the eyes on the play.
+                Rotate(Pose, TEXT("spine_01"), ForwardLean - 7.f * Landing - BurstLean * (.35f * BurstCrouch + BurstDrive), SideLean);
+                Rotate(Pose, TEXT("spine_03"), -.3f * BurstLean * BurstDrive, 0., LookYaw * .22);
+                Rotate(Pose, TEXT("neck_01"), LookPitch + .75f * BurstLean * BurstDrive, 0., LookYaw * .55);
+                // Drive the arms in opposition, like a sprinter leaving the blocks.
+                Rotate(Pose, TEXT("upperarm_l"), BurstArmSwing * BurstDrive);
+                Rotate(Pose, TEXT("upperarm_r"), -BurstArmSwing * BurstDrive);
+                Rotate(Pose, TEXT("lowerarm_l"), .5f * BurstArmSwing * BurstDrive);
+                Rotate(Pose, TEXT("lowerarm_r"), .5f * BurstArmSwing * BurstDrive);
                 ReachBoot(Pose, false, FVector(15, 7, 13 + LeftStep), IK * Plant * (1.f - Air) * .65f);
                 const float RightReach = FMath::Max3(Contact, TapR, Block * FMath::Max(0.f, Side) * .78f);
                 const float LeftReach = FMath::Max(TapL, Block * FMath::Max(0.f, -Side) * .78f);
@@ -285,12 +295,14 @@ namespace FutAnimation
                 const auto Hip = Pose.GetBoneContainer().MakeCompactPoseIndex(FMeshPoseBoneIndex(Pelvis));
                 if (Hip.GetInt() != INDEX_NONE)
                 {
-                    const float Sink = 67 * Ground + 5 * Plant + 8 * Settle + 3 * Control + 5 * SlideBrake;
-                    Pose[Hip].AddToTranslation(FVector(Shift, 5 * Follow - 5 * SlidePose, Lift - Sink));
+                    const float Sink = 67 * Ground + 5 * Plant + 8 * Settle + 3 * Control + 5 * SlideBrake
+                        + BurstDip * (BurstCrouch + .4f * BurstDrive);
+                    Pose[Hip].AddToTranslation(FVector(Shift, 5 * Follow - 5 * SlidePose + 4 * BurstDrive, Lift - Sink));
                 }
             }
             Rotate(Pose, TEXT("pelvis"), 76 * SlidePose + 77 * FallPose, 3 * Load + 5 * SlidePose, 10 * Load - 12 * Follow - 8 * SlidePose);
-            Rotate(Pose, TEXT("spine_01"), ForwardLean - 6 * Carry - 6 * Guard - 9 * Landing - 11 * SlideBrake, SideLean - 3 * Side * Block, 5 * Load - 6 * Follow);
+            Rotate(Pose, TEXT("spine_01"), ForwardLean - 6 * Carry - 6 * Guard - 9 * Landing - 11 * SlideBrake
+                - BurstLean * (.35f * BurstCrouch + BurstDrive), SideLean - 3 * Side * Block, 5 * Load - 6 * Follow);
             Rotate(Pose, TEXT("spine_03"), -42 * SlidePose - 8 * FallPose - 9 * Follow + 11 * Volley - 4 * Control, 7 * Open - 8 * Side * Block, 12 * Load - 17 * Follow + LookYaw * .24);
             Rotate(Pose, TEXT("neck_01"), -17 * SlidePose - 19 * FallPose + LookPitch, 0, -10 * Load + 15 * Follow + LookYaw * .56);
             Rotate(Pose, TEXT("thigh_r"), Swing + 6 * SlidePose + 18 * Settle + 10 * TapR + 8 * Control, 5 * Open + 6 * Guard + 6 * SlidePose, 9 * Control);
@@ -465,7 +477,7 @@ void UFutAnimInstance::NativeUpdateAnimation(float Dt)
         if (Range <= 165 && BallLocal.Y > 0 && (StrikeAge > .19f || StrikeAge < .055f))
         {
             // Target the ankle, accounting for the ball radius and the length of the boot.
-            const FVector Surface = BallLocal - BallLocal.GetSafeNormal2D() * 34;
+            const FVector Surface = BallLocal - BallLocal.GetSafeNormal2D() * (AFutBall::Radius + 10.f);
             Proxy.BootTarget = FVector(FMath::Clamp(Surface.X, -43., 43.), FMath::Clamp(Surface.Y, 18., 80.), FMath::Clamp(Surface.Z + 2., 12., 117.));
         }
     }
@@ -515,6 +527,20 @@ void UFutAnimInstance::NativeUpdateAnimation(float Dt)
     const float Accel = FMath::Clamp((Speed - PrevSpeed) / FMath::Max(.001f, Dt) / 2200.f, -1.f, 1.f);
     const float Posture = (10.f - 7.f * Sprint - 9.f * Accel) * LeanWeight;
     Proxy.ForwardLean = FMath::Lerp(Proxy.ForwardLean, Posture, 1.f - FMath::Exp(-11.f * Dt));
+    // Each new burst on the athlete restarts the push-off: a brief crouch,
+    // then a forward drive that fades as the runner reaches top speed.
+    if (!bBurstSeeded || SlideRemaining > 0 || FallRemaining > 0) BurstAge = 10;
+    else if (Athlete->BurstCount != LastBurstCount) BurstAge = 0;
+    else BurstAge += Dt;
+    LastBurstCount = Athlete->BurstCount;
+    bBurstSeeded = true;
+    const float Burst = Available * (1.f - AirWeight);
+    Proxy.BurstCrouch = Burst * FMath::SmoothStep(0.f, .05f, BurstAge) * (1.f - FMath::SmoothStep(.06f, .15f, BurstAge));
+    Proxy.BurstDrive = Burst * FMath::SmoothStep(.04f, .12f, BurstAge) * (1.f - FMath::SmoothStep(.2f, .55f, BurstAge));
+    BurstWeight = FMath::Max(Proxy.BurstCrouch, Proxy.BurstDrive);
+    Proxy.BurstLean = BurstLean;
+    Proxy.BurstDip = BurstDip;
+    Proxy.BurstArmSwing = BurstArmSwing;
     Proxy.SideLean = FMath::Lerp(Proxy.SideLean,
         -8.f * LeanWeight * FMath::Clamp(float(LocalVelocity.Y / 450.), -1.f, 1.f), Smoothing);
     const float Crouch = FMath::Max(Incoming, Saved);

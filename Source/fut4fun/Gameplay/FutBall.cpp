@@ -15,7 +15,7 @@ AFutBall::AFutBall()
     SetReplicateMovement(true);
     HitSphere = CreateDefaultSubobject<USphereComponent>(TEXT("BallTrace"));
     SetRootComponent(HitSphere);
-    HitSphere->InitSphereRadius(24);
+    HitSphere->InitSphereRadius(Radius);
     HitSphere->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
     HitSphere->SetCollisionResponseToAllChannels(ECR_Ignore);
     HitSphere->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
@@ -24,7 +24,8 @@ AFutBall::AFutBall()
     Shell->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
     Shell->SetStaticMesh(Sphere.Object);
-    Shell->SetRelativeScale3D(FVector(.48));
+    // The engine sphere is 100 cm across.
+    Shell->SetRelativeScale3D(FVector(Radius / 50.f));
 }
 
 // Directional Voronoi cells of a truncated icosahedron on the sphere UVs.

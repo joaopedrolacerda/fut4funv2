@@ -15,6 +15,7 @@
 #include "Components/EditableTextBox.h"
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
+#include "Components/Slider.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -131,6 +132,62 @@ void UFutMenuWidget::Button(FName Id, const FString& Caption, bool bPrimary)
     Buttons.Add(Item);
     if (!PendingFocus || RetainFocus == Id) PendingFocus = Item;
 }
+void UFutMenuWidget::VolumeBar()
+{
+    // A card matching the menu buttons: caption and percentage over a draggable bar.
+    auto* Card = WidgetTree->ConstructWidget<UBorder>();
+    Card->SetBrush(FSlateRoundedBoxBrush(FLinearColor(.024f,.043f,.078f,.90f),11.f));
+    Card->SetPadding(FMargin(17,10,17,12));
+    auto* Column = WidgetTree->ConstructWidget<UVerticalBox>();
+    Card->AddChild(Column);
+    auto* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+    Column->AddChildToVerticalBox(Row);
+    auto* Caption = WidgetTree->ConstructWidget<UTextBlock>();
+    Caption->SetText(FText::FromString(TEXT("Volume")));
+    Caption->SetFont(FCoreStyle::GetDefaultFontStyle("Bold",15));
+    Caption->SetColorAndOpacity(FLinearColor::White);
+    auto* CaptionSlot = Row->AddChildToHorizontalBox(Caption);
+    CaptionSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+    CaptionSlot->SetVerticalAlignment(VAlign_Center);
+    VolumeValue = WidgetTree->ConstructWidget<UTextBlock>();
+    VolumeValue->SetFont(FCoreStyle::GetDefaultFontStyle("Bold",13));
+    VolumeValue->SetColorAndOpacity(FutUI::Mint);
+    Row->AddChildToHorizontalBox(VolumeValue)->SetVerticalAlignment(VAlign_Center);
+
+    VolumeSlider = WidgetTree->ConstructWidget<USlider>();
+    VolumeSlider->SetMinValue(0.f);
+    VolumeSlider->SetMaxValue(1.f);
+    VolumeSlider->SetStepSize(.05f);
+    VolumeSlider->SetValue(Session->Volume);
+    VolumeSlider->SetSliderBarColor(FLinearColor(.16f,.24f,.34f));
+    VolumeSlider->SetSliderHandleColor(FutUI::Mint);
+    VolumeSlider->SetIndentHandle(false);
+    FSliderStyle Look = VolumeSlider->GetWidgetStyle();
+    Look.SetBarThickness(6.f);
+    Look.SetNormalThumbImage(FSlateRoundedBoxBrush(FutUI::Mint,9.f,FVector2f(18.f,18.f)));
+    Look.SetHoveredThumbImage(FSlateRoundedBoxBrush(FLinearColor(.67f,1.f,.76f),9.f,FVector2f(20.f,20.f)));
+    VolumeSlider->SetWidgetStyle(Look);
+    VolumeSlider->OnValueChanged.AddDynamic(this,&ThisClass::ChangeVolume);
+    VolumeSlider->OnMouseCaptureEnd.AddDynamic(this,&ThisClass::CommitVolume);
+    VolumeSlider->OnControllerCaptureEnd.AddDynamic(this,&ThisClass::CommitVolume);
+    Column->AddChildToVerticalBox(VolumeSlider)->SetPadding(FMargin(0,8,0,0));
+    MenuBody->AddChildToVerticalBox(Card)->SetPadding(FMargin(4));
+    VolumeValue->SetText(FText::FromString(FString::Printf(TEXT("%d%%"),FMath::RoundToInt(Session->Volume*100))));
+    if (RetainFocus == "Volume") PendingFocus = VolumeSlider;
+}
+void UFutMenuWidget::ChangeVolume(float Value)
+{
+    Session->Volume = FMath::Clamp(Value,0.f,1.f);
+    if (VolumeValue) VolumeValue->SetText(FText::FromString(FString::Printf(TEXT("%d%%"),FMath::RoundToInt(Session->Volume*100))));
+    Audio->RefreshCrowd();
+    // Keyboard and gamepad steps have no capture to end, so save each one.
+    if (VolumeSlider && !VolumeSlider->IsHovered()) CommitVolume();
+}
+void UFutMenuWidget::CommitVolume()
+{
+    if (auto* HUD = Cast<AFutHUD>(GetOwningPlayer()->GetHUD())) HUD->Save();
+    Audio->PlayUI(true, ClickSound);
+}
 void UFutMenuWidget::Input(const FString& Hint, const FString& Value)
 {
     Field = WidgetTree->ConstructWidget<UEditableTextBox>();
@@ -217,6 +274,8 @@ void UFutMenuWidget::Refresh()
     Field = nullptr;
     InviteField = nullptr;
     NumberField = nullptr;
+    VolumeSlider = nullptr;
+    VolumeValue = nullptr;
     PendingFocus = nullptr;
     Transition = bShowPage ? 0.f : 1.f;
     if (EntryAnim && bShowPage) PlayAnimation(EntryAnim);
@@ -269,7 +328,7 @@ void UFutMenuWidget::Refresh()
     }
     case EFutMenuPage::Settings:
         Label(TEXT("Configurações"),32,FLinearColor::White);
-        Button("Volume",FString::Printf(TEXT("Volume    /    %d%%"), FMath::RoundToInt(S->Volume * 100)));
+        VolumeBar();
         Button("Crowd",S->bCrowd ? TEXT("Torcida    /    Ligada") : TEXT("Torcida    /    Desligada"));
         Button("Cursor",S->bLockCursor ? TEXT("Cursor    /    Preso") : TEXT("Cursor    /    Livre"));
         Button("Arena",TEXT("Campo    /    ")+Arena);
@@ -339,6 +398,7 @@ void UFutMenuWidget::Refresh()
     if (Field) NavigationOrder.Add(Field);
     if (NumberField) NavigationOrder.Add(NumberField);
     if (InviteField) NavigationOrder.Add(InviteField);
+    if (VolumeSlider) NavigationOrder.Add(VolumeSlider);
     for (const auto& Item : Buttons) NavigationOrder.Add(Item);
     const int32 Count = NavigationOrder.Num();
     for (int32 I=0; I<Count; ++I)
@@ -497,7 +557,6 @@ void UFutMenuWidget::Execute(FName Action)
         }
         if (Action == "Cursor") S->bLockCursor = !S->bLockCursor;
         if (Action == "Crowd") S->bCrowd = !S->bCrowd;
-        if (Action == "Volume") S->Volume = ((FMath::RoundToInt(S->Volume*10.f)+10) % 11) / 10.f;
         if (Action == "Arena") Rules.bNeon = !Rules.bNeon;
         if (Action == "Bump") Rules.BumpMode = static_cast<EFutBumpMode>((int32(Rules.BumpMode)+1)%3);
         if (Action == "Team" && S->Players.IsValidIndex(S->LocalSeat)) S->P1.Team = 1 - S->Players[S->LocalSeat].Team;

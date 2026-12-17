@@ -39,6 +39,11 @@ public:
     UPROPERTY(BlueprintReadOnly) float StrikeContact = 0;
     UPROPERTY(BlueprintReadOnly) float SlideWeight = 0;
     UPROPERTY(BlueprintReadOnly) float LandingWeight = 0;
+    UPROPERTY(BlueprintReadOnly) float BurstWeight = 0;
+    // Push-off pose on sprint start, in degrees and centimetres at full weight.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) float BurstLean = 14;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) float BurstDip = 7;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) float BurstArmSwing = 22;
     UPROPERTY(BlueprintReadOnly) FVector BallLocal = FVector::ZeroVector;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(ClampMin="100", ClampMax="250")) float DribbleRadius = 156;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(ClampMin="100", ClampMax="900")) float BlockApproachSpeed = 480;
@@ -66,7 +71,10 @@ private:
     float StrikeAge = 10;
     float SaveAge = 10;
     float LandingAge = 10;
+    float BurstAge = 10;
     int32 LastSaves = 0;
+    uint8 LastBurstCount = 0;
+    bool bBurstSeeded = false;
 };
 
 

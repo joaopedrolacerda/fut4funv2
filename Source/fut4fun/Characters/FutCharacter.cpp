@@ -162,6 +162,7 @@ void AFutCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
     DOREPLIFETIME(AFutCharacter, Swing);
     DOREPLIFETIME(AFutCharacter, StrideCycles);
     DOREPLIFETIME(AFutCharacter, BallTap);
+    DOREPLIFETIME(AFutCharacter, BurstCount);
     DOREPLIFETIME(AFutCharacter, RunVelocity);
 }
 
