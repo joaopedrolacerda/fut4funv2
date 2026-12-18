@@ -32,4 +32,7 @@ private:
     UPROPERTY() TObjectPtr<UFutMenuWidget> Menu;
     UPROPERTY() TObjectPtr<UFutMatchWidget> Match;
     UPROPERTY() TWeakObjectPtr<class AFutMatch> Game;
+    /** The finished match has been added to the career. */
+    bool bRecorded = false;
+    void RecordResult(const AFutMatch& Finished);
 };

@@ -58,7 +58,11 @@ static void RunAudio(UWorld* World)
         return;
     }
 
-    static const TCHAR* SoundNames[6] = {TEXT("Click"), TEXT("Hover"), TEXT("Kick"), TEXT("Post"), TEXT("Goal"), TEXT("Crowd")};
+    static const TCHAR* SoundNames[] = {TEXT("Click"), TEXT("Hover"), TEXT("Kick"), TEXT("Post"), TEXT("Goal"), TEXT("Crowd"),
+        TEXT("KickHard"), TEXT("Receive"), TEXT("Tap"), TEXT("Net"), TEXT("Whistle"), TEXT("WhistleEnd"), TEXT("Ooh"),
+        TEXT("Kick2"), TEXT("Kick3"), TEXT("KickHard2"), TEXT("KickHard3"), TEXT("Receive2"), TEXT("Receive3"),
+        TEXT("Tap2"), TEXT("Tap3"), TEXT("Tap4"), TEXT("Ooh2")};
+    constexpr int32 SoundCount = UE_ARRAY_COUNT(SoundNames);
     int32 LoadedCount = 0;
     bool bCrowdLoops = false;
     for (const TCHAR* Name : SoundNames)
@@ -84,10 +88,13 @@ static void RunAudio(UWorld* World)
     Audio->PlayImpact(2100.f, false);
     Audio->PlayImpact(1900.f, true);
     Audio->PlayGoal();
+    for (EFutCue Cue : {EFutCue::Receive, EFutCue::Tap, EFutCue::Ooh, EFutCue::Whistle})
+        Audio->PlayCue(Cue, .8f);
+    Audio->PlayCue(EFutCue::Kick, 2800.f);
     Audio->RefreshCrowd();
 
     FTimerHandle CheckTimer;
-    World->GetTimerManager().SetTimer(CheckTimer, FTimerDelegate::CreateWeakLambda(World, [World, Session, Audio, LoadedCount, bCrowdLoops, ClockBefore, bMuted]()
+    World->GetTimerManager().SetTimer(CheckTimer, FTimerDelegate::CreateWeakLambda(World, [World, Session, Audio, LoadedCount, bCrowdLoops, ClockBefore, bMuted, SoundCount]()
     {
         FAudioDeviceHandle Handle = World->GetAudioDevice();
         const double ClockAfter = Handle.IsValid() ? Handle->GetAudioClock() : 0.0;
@@ -99,9 +106,9 @@ static void RunAudio(UWorld* World)
         Session->bPlaying = false;
         Audio->RefreshCrowd();
 
-        const bool bOk = LoadedCount == 6 && bCrowdLoops && Handle.IsValid() && !bMuted && (ClockAfter > ClockBefore) && PlayingComponents > 0;
-        UE_LOG(LogTemp, Display, TEXT("FutAudio %s sounds=%d/6 crowdLoop=%d muted=%d mixerClock=%.3f->%.3f activeComponents=%d class=%s"),
-            bOk ? TEXT("PASS") : TEXT("FAIL"), LoadedCount, bCrowdLoops ? 1 : 0, bMuted ? 1 : 0, ClockBefore, ClockAfter, PlayingComponents, *MixerName);
+        const bool bOk = LoadedCount == SoundCount && bCrowdLoops && Handle.IsValid() && !bMuted && (ClockAfter > ClockBefore) && PlayingComponents > 0;
+        UE_LOG(LogTemp, Display, TEXT("FutAudio %s sounds=%d/%d crowdLoop=%d muted=%d mixerClock=%.3f->%.3f activeComponents=%d class=%s"),
+            bOk ? TEXT("PASS") : TEXT("FAIL"), LoadedCount, SoundCount, bCrowdLoops ? 1 : 0, bMuted ? 1 : 0, ClockBefore, ClockAfter, PlayingComponents, *MixerName);
         FPlatformMisc::RequestExit(false);
     }), 0.45f, false);
 }
@@ -271,7 +278,35 @@ static void RunNetHost(UWorld* World, const TArray<FString>& Args)
                     P0.ShirtNumber, P1.ShirtNumber, Match->Athletes[1]->RunVelocity.Size(), *Match->Ball->GetActorLocation().ToString());
             }
         }
-        else if (Elapsed > 0.6)
+        else if (State->Phase == 2)
+        {
+            // Score for the host so the guest can check the goal, the celebration and the replay.
+            if (Elapsed < 3.0) return;
+            TActorIterator<AFutMatch> Match(World);
+            if (Match) Match->DebugLaunchBall(FVector(3200, 0, 60), FVector(2600, 0, 0), 0);
+            State->Phase = 3;
+            State->Start = World->GetRealTimeSeconds();
+        }
+        else if (State->Phase == 3)
+        {
+            TActorIterator<AFutMatch> Match(World);
+            // Close the room once the replay is on, so the guest sees the farewell.
+            if ((Match && Match->Snapshot.bReplay && Match->Snapshot.GoalPause < AFutMatch::ReplayTime - 1.5f) || Elapsed > 12.0)
+            {
+                Session->Leave();
+                // Leaving loads another map, which drops this world's timers: exit from the core ticker.
+                const double Quit = FPlatformTime::Seconds() + 2.0;
+                FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Quit](float)
+                {
+                    if (FPlatformTime::Seconds() < Quit) return true;
+                    FPlatformMisc::RequestExit(false);
+                    return false;
+                }));
+                State->Phase = 4;
+                State->Start = World->GetRealTimeSeconds();
+            }
+        }
+        else if (Elapsed > 1.5)
         {
             World->GetTimerManager().ClearTimer(*TimerPtr);
             FPlatformMisc::RequestExit(false);
@@ -286,7 +321,7 @@ static void RunNetClient(UWorld* World, const TArray<FString>& Args)
     const FString OverrideIP = Args.Num() > 1 ? Args[1] : FString();
     auto* Session = World->GetGameInstance()->GetSubsystem<UFutSessionSubsystem>();
 
-    struct FClientState { int32 Phase = 0; double Start = 0; double Next = 0; bool bProfileSent = false; };
+    struct FClientState { int32 Phase = 0; double Start = 0; double Next = 0; bool bProfileSent = false; bool bSawCelebrate = false, bSawReplay = false; int32 Blue = 0; };
     auto State = MakeShared<FClientState>();
     State->Start = FPlatformTime::Seconds();
     FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(Session, [Session, InviteFile, OverrideIP, State](float) -> bool
@@ -343,6 +378,12 @@ static void RunNetClient(UWorld* World, const TArray<FString>& Args)
             if (CurrentWorld->GetNetMode() == NM_Client && Session->bPlaying)
             {
                 TActorIterator<AFutMatch> Match(CurrentWorld);
+                static double LastNote = 0;
+                if (Now - LastNote > 1.0)
+                {
+                    LastNote = Now;
+                    UE_LOG(LogTemp, Display, TEXT("FutNetClient waiting: match=%d athletes=%d valid=%d%d chars=%d"), Match ? 1 : 0, Match ? Match->Athletes.Num() : -1, Match && Match->Athletes.Num() > 0 && Match->Athletes[0] ? 1 : 0, Match && Match->Athletes.Num() > 1 && Match->Athletes[1] ? 1 : 0, [&]{ int32 N = 0; for (TActorIterator<AFutCharacter> C(CurrentWorld); C; ++C) ++N; return N; }());
+                }
                 if (Match && Match->Athletes.Num() >= 2 && Match->Athletes[0] && Match->Athletes[1])
                 {
                     State->Phase = 2;
@@ -366,6 +407,27 @@ static void RunNetClient(UWorld* World, const TArray<FString>& Args)
                     bOk ? TEXT("PASS") : TEXT("FAIL"),
                     HostProf.ShirtNumber, MyProf.ShirtNumber, Match->Rules.bNeon ? 1 : 0, *Match->Ball->GetActorLocation().ToString());
                 State->Phase = 3;
+                State->Start = Now;
+            }
+        }
+        else if (State->Phase == 3)
+        {
+            // The host scores: the guest must see the scorer celebrate and the replay, then the farewell.
+            if (CurrentWorld->GetNetMode() == NM_Client)
+                for (TActorIterator<AFutMatch> Match(CurrentWorld); Match; ++Match)
+                {
+                    if (Match->Snapshot.Scorer == 0 && Match->Athletes.IsValidIndex(0) && Match->Athletes[0] && Match->Athletes[0]->Celebrate > 0)
+                        State->bSawCelebrate = true;
+                    if (Match->Snapshot.bReplay) State->bSawReplay = true;
+                    State->Blue = Match->Snapshot.Blue;
+                }
+            const bool bFarewell = Session->LastError.Contains(TEXT("encerrou"));
+            if (bFarewell || Elapsed > 45.0)
+            {
+                const bool bOk = State->bSawCelebrate && State->bSawReplay && State->Blue == 1 && bFarewell;
+                UE_LOG(LogTemp, Display, TEXT("FutNetGoal %s blue=%d celebrate=%d replay=%d farewell=%d message=\"%s\""),
+                    bOk ? TEXT("PASS") : TEXT("FAIL"), State->Blue, State->bSawCelebrate, State->bSawReplay, bFarewell, *Session->LastError);
+                State->Phase = 4;
                 State->Start = Now;
             }
         }
@@ -403,7 +465,7 @@ static void RunCustomPreview(UWorld* World)
     }), 1.4f, false);
 }
 
-static FAutoConsoleCommandWithWorld CmdAudio(TEXT("Fut.Audio"), TEXT("Verify live audio mixer and 6 sound assets"), FConsoleCommandWithWorldDelegate::CreateStatic(&RunAudio));
+static FAutoConsoleCommandWithWorld CmdAudio(TEXT("Fut.Audio"), TEXT("Verify live audio mixer and every sound asset"), FConsoleCommandWithWorldDelegate::CreateStatic(&RunAudio));
 static FAutoConsoleCommandWithWorld CmdGamepad(TEXT("Fut.Gamepad"), TEXT("Verify gamepad input pipeline and aim/focus handling"), FConsoleCommandWithWorldDelegate::CreateStatic(&RunGamepad));
 static FAutoConsoleCommandWithWorld CmdCustomPreview(TEXT("Fut.CustomPreview"), TEXT("Capture custom athlete and individualized roster preview"), FConsoleCommandWithWorldDelegate::CreateStatic(&RunCustomPreview));
 static FAutoConsoleCommandWithWorldAndArgs CmdNetHost(TEXT("Fut.NetHost"), TEXT("Host a live UDP 7777 multiplayer verification match"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World){ RunNetHost(World, Args); }));

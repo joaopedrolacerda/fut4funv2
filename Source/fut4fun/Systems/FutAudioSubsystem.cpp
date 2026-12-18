@@ -1,6 +1,7 @@
 #include "Systems/FutAudioSubsystem.h"
 #include "FutSessionSubsystem.h"
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Components/AudioComponent.h"
 #include "Sound/SoundWaveProcedural.h"
@@ -13,13 +14,29 @@ USoundBase* UFutAudioSubsystem::Sample(const FString& Key)
     Samples.Add(Key, Sound);
     return Sound;
 }
-void UFutAudioSubsystem::Play(const FString& Key, float Gain, float Hz, USoundBase* Override)
+USoundBase* UFutAudioSubsystem::Take(const FString& Key)
+{
+    TArray<USoundBase*, TInlineAllocator<4>> Takes;
+    for (int32 N = 1; N <= 4; ++N)
+    {
+        USoundBase* Sound = Sample(N == 1 ? Key : Key + FString::FromInt(N));
+        if (!Sound) break;
+        Takes.Add(Sound);
+    }
+    if (Takes.Num() < 2) return Takes.Num() ? Takes[0] : nullptr;
+    int32& Last = LastTake.FindOrAdd(Key, INDEX_NONE);
+    int32 Pick = FMath::RandRange(0, Takes.Num() - 2);
+    if (Pick >= Last && Last != INDEX_NONE) ++Pick;
+    Last = Pick;
+    return Takes[Pick];
+}
+void UFutAudioSubsystem::Play(const FString& Key, float Gain, float Hz, USoundBase* Override, float Pitch)
 {
     Gain *= GetGameInstance()->GetSubsystem<UFutSessionSubsystem>()->Volume;
     if (Gain <= 0.f) return;
-    if (USoundBase* Sound = Override ? Override : Sample(Key))
+    if (USoundBase* Sound = Override ? Override : Take(Key))
     {
-        UGameplayStatics::PlaySound2D(this, Sound, Gain);
+        UGameplayStatics::PlaySound2D(this, Sound, Gain, Pitch);
         return;
     }
     // Short bounded fallback until the Editor imports the samples.
@@ -48,6 +65,47 @@ void UFutAudioSubsystem::PlayGoal()
 {
     if (GetGameInstance()->GetSubsystem<UFutSessionSubsystem>()->bCrowd) Play(TEXT("Goal"), 1.f, 880.f);
 }
+void UFutAudioSubsystem::PlayCue(EFutCue Cue, float Strength)
+{
+    const bool bCrowd = GetGameInstance()->GetSubsystem<UFutSessionSubsystem>()->bCrowd;
+    // A little pitch spread keeps repeated touches from sounding mechanical.
+    const float Spread = FMath::FRandRange(.94f, 1.06f);
+    switch (Cue)
+    {
+    case EFutCue::Kick:
+        // Soft passes, ordinary shots and full-power strikes each get their own sound.
+        if (Strength < 1200.f) Play(TEXT("Kick"), FMath::Lerp(.25f, .45f, Strength / 1200.f), 130.f, nullptr, 1.18f * Spread);
+        else if (Strength < 2300.f) Play(TEXT("Kick"), FMath::Lerp(.5f, .85f, (Strength - 1200.f) / 1100.f), 110.f, nullptr, Spread);
+        else Play(TEXT("KickHard"), 1.f, 90.f, nullptr, Spread);
+        break;
+    case EFutCue::Receive: Play(TEXT("Receive"), .3f + .5f * FMath::Clamp(Strength, 0.f, 1.f), 150.f, nullptr, Spread); break;
+    case EFutCue::Tap: Play(TEXT("Tap"), .1f + .12f * FMath::Clamp(Strength, 0.f, 1.f), 220.f, nullptr, Spread); break;
+    case EFutCue::Post: PlayImpact(Strength, true); break;
+    case EFutCue::Goal:
+        Play(TEXT("Net"), .7f + .3f * FMath::Clamp(Strength / 2500.f, 0.f, 1.f), 300.f);
+        PlayGoal();
+        break;
+    case EFutCue::Ooh: if (bCrowd) Play(TEXT("Ooh"), .8f, 260.f); break;
+    case EFutCue::Whistle: Play(TEXT("Whistle"), .55f * FMath::Clamp(Strength, .3f, 1.f), 2900.f); break;
+    case EFutCue::WhistleEnd: Play(TEXT("WhistleEnd"), .6f, 2900.f); break;
+    default: break;
+    }
+}
+float UFutAudioSubsystem::CrowdGain() const
+{
+    return .45f * (1.f + .9f * Excitement) * GetGameInstance()->GetSubsystem<UFutSessionSubsystem>()->Volume;
+}
+void UFutAudioSubsystem::SetCrowdExcitement(float Amount)
+{
+    const UWorld* World = GetGameInstance()->GetWorld();
+    const double Now = World ? World->GetRealTimeSeconds() : 0.;
+    const float Dt = float(FMath::Clamp(Now - ExcitementTime, 0., .1));
+    ExcitementTime = Now;
+    TargetExcitement = FMath::Clamp(Amount, 0.f, 1.f);
+    // Rise quickly with an attack, settle slowly afterwards.
+    Excitement = FMath::FInterpTo(Excitement, TargetExcitement, Dt, TargetExcitement > Excitement ? 4.f : 1.2f);
+    if (IsValid(Crowd)) Crowd->SetVolumeMultiplier(CrowdGain());
+}
 void UFutAudioSubsystem::RefreshCrowd()
 {
     auto* S = GetGameInstance()->GetSubsystem<UFutSessionSubsystem>();
@@ -59,9 +117,9 @@ void UFutAudioSubsystem::RefreshCrowd()
     }
     if (!IsValid(Crowd))
     {
-        if (auto* Sound = Sample(TEXT("Crowd"))) Crowd = UGameplayStatics::SpawnSound2D(this, Sound, .45f * S->Volume);
+        if (auto* Sound = Sample(TEXT("Crowd"))) Crowd = UGameplayStatics::SpawnSound2D(this, Sound, CrowdGain());
     }
-    else Crowd->SetVolumeMultiplier(.45f * S->Volume);
+    else Crowd->SetVolumeMultiplier(CrowdGain());
 }
 void UFutAudioSubsystem::Deinitialize()
 {

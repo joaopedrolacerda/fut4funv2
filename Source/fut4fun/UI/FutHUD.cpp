@@ -11,6 +11,7 @@
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Characters/FutCharacter.h"
 #include "Gameplay/FutMatch.h"
+#include "Gameplay/FutChallenge.h"
 #include "Engine/Canvas.h"
 #include "EngineUtils.h"
 
@@ -20,7 +21,7 @@ void AFutHUD::BeginPlay()
     auto* PC = Cast<AFutPlayerController>(GetOwningPlayerController());
     if (!PC || !PC->IsLocalController()) return;
     auto* S = GetGameInstance()->GetSubsystem<UFutSessionSubsystem>();
-    Preferences = Cast<UFutSaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("FutPreferences"), 0));
+    Preferences = Cast<UFutSaveGame>(UGameplayStatics::LoadGameFromSlot(UFutSaveGame::SlotName(), 0));
     if (Preferences) Preferences->LoadInto(S);
     else Preferences = NewObject<UFutSaveGame>(this);
     PC->OnPreferencesChanged.AddDynamic(this, &ThisClass::Save);
@@ -60,9 +61,14 @@ void AFutHUD::Refresh()
 void AFutHUD::DrawHUD()
 {
     Super::DrawHUD();
-    if (!Canvas || UGameplayStatics::IsGamePaused(this)) return;
     if (!Game.IsValid())
         for (TActorIterator<AFutMatch> It(GetWorld()); It; ++It) { Game = *It; break; }
+    if (Game.IsValid())
+    {
+        if (Game->Snapshot.bFinished && !bRecorded) RecordResult(*Game);
+        bRecorded = Game->Snapshot.bFinished;
+    }
+    if (!Canvas || UGameplayStatics::IsGamePaused(this)) return;
     if (!Game.IsValid() || Game->Snapshot.GoalPause > 0) return;
     const float Time = GetWorld()->GetTimeSeconds();
     for (const auto& Athlete : Game->Athletes)
@@ -97,6 +103,35 @@ void AFutHUD::DrawHUD()
             DrawLine(A.X, A.Y, B.X, B.Y, Tint, StreakThickness);
         }
     }
+}
+void AFutHUD::RecordResult(const AFutMatch& Finished)
+{
+    auto* S = GetGameInstance()->GetSubsystem<UFutSessionSubsystem>();
+    auto& Career = S->Career;
+    Career.BestTimes.SetNum(int32(EFutChallenge::Count));
+    if (const auto* Drill = Finished.Challenge.Get())
+    {
+        float& Best = Career.BestTimes[int32(Drill->Kind)];
+        if (Drill->IsComplete() && (Best <= 0.f || Drill->Elapsed < Best)) Best = Drill->Elapsed;
+        Save();
+        return;
+    }
+    // Practice does not count; a duel on one keyboard counts for the first player.
+    if (Finished.Rules.Mode == EFutMode::Training || !Finished.Athletes.IsValidIndex(S->LocalSeat)) return;
+    const auto* Mine = Finished.Athletes[S->LocalSeat].Get();
+    if (!IsValid(Mine)) return;
+    const auto& Score = Finished.Snapshot;
+    int32 Alive[2] = {};
+    for (const auto& A : Finished.Athletes)
+        if (IsValid(A) && !A->bEliminated) ++Alive[A->Profile.Team];
+    const int32 Winner = Finished.Rules.bKnockout ? (Alive[0] > 0 ? 0 : 1) : Score.Blue == Score.Coral ? -1 : (Score.Blue > Score.Coral ? 0 : 1);
+    ++Career.Matches;
+    Career.Wins += Mine->Profile.Team == Winner;
+    Career.Goals += Mine->Goals;
+    Career.Shots += Mine->Shots;
+    Career.Saves += Mine->Saves;
+    Career.Mvps += Score.Mvp == S->LocalSeat;
+    Save();
 }
 void AFutHUD::Error(FString Reason)
 {

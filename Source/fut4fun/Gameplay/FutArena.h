@@ -35,6 +35,11 @@ class FUT4FUN_API AFutCrowd : public AActor
 public:
     AFutCrowd();
     void Populate(UStaticMesh* Shape, UMaterialInterface* Base);
+    /** Fans bounce in their seats: 0 calm, 1 celebrating a goal. */
+    void Cheer(float Amount, float Time);
+private:
+    float Level = 0;
+    float LastTime = 0;
 };
 
 

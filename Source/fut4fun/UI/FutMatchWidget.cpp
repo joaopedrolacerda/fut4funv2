@@ -12,6 +12,9 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Rendering/SlateRenderer.h"
 #include "Fonts/FontMeasure.h"
+#include "Gameplay/FutChallenge.h"
+#include "UI/FutKeyNames.h"
+#include "GameFramework/PlayerState.h"
 
 void UFutMatchWidget::NativeTick(const FGeometry& Geometry, float Delta)
 {
@@ -133,6 +136,11 @@ int32 UFutMatchWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geom
                 FLinearColor(1,1,.88f,Flash*.92f),true,1.f+3.f*Flash);
         }
     }
+    const bool bDrill = Match->Rules.Mode == EFutMode::Challenge;
+    // The replay has the screen to itself: no scoreboard or clock over the letterbox.
+    const bool bBoard = !bDrill && !(Score.bReplay && !Score.bFinished);
+    if (bBoard)
+    {
     Box(X-195,22,390,60,Ink);
     Box(X-195,22,6,60,Blue);
     Box(X+189,22,6,60,Coral);
@@ -141,9 +149,10 @@ int32 UFutMatchWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geom
     Box(X-2,42,4,20,Track);
     Center(X+38,52,25,FString::FromInt(Score.Coral),FLinearColor::White);
     Center(X+122,52,15,TEXT("CORAL"),Coral);
+    }
     const bool bKnockout = Match->Rules.bKnockout;
     int32 Remaining[2] = {};
-    if (bKnockout)
+    if (bKnockout && bBoard)
     {
         for (const auto& Athlete : Match->Athletes)
             if (IsValid(Athlete) && !Athlete->bEliminated)
@@ -153,9 +162,19 @@ int32 UFutMatchWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geom
         Center(X,101,12,TEXT("MATA-MATA"),Mint);
         Center(X+122,101,12,FString::Printf(TEXT("%d EM CAMPO"),Remaining[1]),Coral);
     }
-    else
+    else if (!bBoard) {}
+    else if (Match->Rules.TimeLimit > 0)
     {
-        const int32 Limit = S->Settings.GoalLimit;
+        // Match clock: the last ten seconds turn coral and pulse.
+        const bool bLate = !Score.bOvertime && Score.Clock <= 10.f && Score.Clock > 0.f;
+        const float Pulse = bLate ? .5f + .5f * FMath::Cos(GetWorld()->GetRealTimeSeconds() * 2.f * PI) : 0.f;
+        Box(X-96,86,192,30,Ink);
+        if (Score.bOvertime) Center(X,101,12,TEXT("PRORROGAÇÃO • GOL DE OURO"),Mint);
+        else Center(X,101,16,FutKeys::Clock(FMath::CeilToFloat(Score.Clock),false),FMath::Lerp(FLinearColor::White,Coral,bLate ? .4f + .6f * Pulse : 0.f));
+    }
+    else if (Match->Rules.Mode != EFutMode::Challenge)
+    {
+        const int32 Limit = Match->Rules.GoalLimit;
         Box(X-96,86,192,28,Ink);
         Center(X,100,11,Limit == 0 ? FString(TEXT("TREINO LIVRE")) : Limit==1 ? FString(TEXT("GOL DE OURO")) :
             FString::Printf(TEXT("ATÉ %d GOLS"),Limit),Muted);
@@ -193,8 +212,8 @@ int32 UFutMatchWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geom
         Box(Left+102,Y-53,178*Power,8,ShotColor);
     };
     const bool bLocalDuel = S->Settings.Mode == EFutMode::Local;
-    if (!Score.bFinished) Meter(S->LocalSeat,26,false);
-    if (!Score.bFinished && bLocalDuel) Meter(1,Screen.X-324,true);
+    if (!Score.bFinished && !Score.bReplay) Meter(S->LocalSeat,26,false);
+    if (!Score.bFinished && !Score.bReplay && bLocalDuel) Meter(1,Screen.X-324,true);
 
     auto ShotRing = [&](int32 Index, bool bSecond)
     {
@@ -263,14 +282,59 @@ int32 UFutMatchWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geom
         ShotRing(S->LocalSeat, false);
         if (bLocalDuel) ShotRing(1, true);
     }
-    if (Screen.X > 1120 && !Score.bFinished)
+    const auto* Drill = Match->Challenge.Get();
+    const bool bReplay = Score.bReplay && !Score.bFinished;
+    if (bReplay)
+    {
+        // Broadcast look: letterbox bars, a replay tag and, for whoever may skip it, how.
+        const float Bar = Y * .085f;
+        Box(-8,-8,Screen.X+16,Bar+8,FLinearColor(0,0,0,.92f));
+        Box(-8,Y-Bar,Screen.X+16,Bar+8,FLinearColor(0,0,0,.92f));
+        const float Blink = .55f + .45f * FMath::Cos(GetWorld()->GetRealTimeSeconds() * 4.f);
+        Box(34,Bar+18,148,38,Ink);
+        Box(48,Bar+31,12,12,FLinearColor(1.f,.2f,.2f,Blink));
+        Text(70,Bar+26,15,TEXT("REPLAY"),FLinearColor::White);
+        if (PC->HasAuthority())
+            Center(X,Y-Bar*.5f,12,FutKeys::Name(S->Keys.Get(false,EFutAction::Shoot)) + TEXT(" ou ") + FutKeys::Name(S->Keys.Get(false,EFutAction::Jump)) + TEXT("  pular replay"),Muted);
+    }
+    else if (Screen.X > 1120 && !Score.bFinished && Score.GoalPause <= 0.f)
     {
         Box(X-214,Y-66,428,42,Ink);
-        Center(X,Y-45,12,TEXT("Q  Câmera     M  Torcida     F1  Menu     F2  Cursor"),FLinearColor::White);
+        Center(X,Y-45,12,FutKeys::Name(S->Keys.Get(false,EFutAction::Camera)) + TEXT("  Câmera     M  Torcida     F1  Menu     F2  Cursor"),FLinearColor::White);
     }
-    if (Score.bFinished)
+    if (Drill && !Score.bFinished)
     {
-        const float PanelHeight = 158+34*Match->Athletes.Num();
+        // Drill panel: title, progress pips, running time and the latest feedback.
+        Box(X-210,22,420,88,Ink);
+        Center(X,42,13,AFutChallenge::Title(Drill->Kind).ToUpper(),Mint);
+        const float PipW = 300.f / FMath::Max(1, Drill->Total);
+        for (int32 P = 0; P < Drill->Total; ++P)
+            Box(X-150+P*PipW+3,58,PipW-6,8,P < Drill->Progress ? Mint : Track);
+        Center(X,88,20,Drill->bStarted ? FutKeys::Clock(Drill->Elapsed,true) : FString(TEXT("toque na bola para começar")),FLinearColor::White);
+        const float Best = S->Career.BestTimes.IsValidIndex(int32(Drill->Kind)) ? S->Career.BestTimes[int32(Drill->Kind)] : 0.f;
+        if (Best > 0.f) Text(X+112,80,11,TEXT("REC ") + FutKeys::Clock(Best,true),Muted);
+        if (!Drill->Feedback.IsEmpty() && Drill->FeedbackAge < 1.6f)
+        {
+            const float Alpha = 1.f - FMath::SmoothStep(1.1f,1.6f,Drill->FeedbackAge);
+            const float Rise = FMath::InterpEaseOut(14.f,0.f,FMath::Clamp(Drill->FeedbackAge/.25f,0.f,1.f),3.f);
+            Box(X-150,Y*.3f-26+Rise,300,52,FLinearColor(Ink.R,Ink.G,Ink.B,Ink.A*Alpha));
+            Center(X,Y*.3f+Rise,22,Drill->Feedback,FLinearColor(Mint.R,Mint.G,Mint.B,Alpha));
+        }
+    }
+    if (Score.bFinished && Drill)
+    {
+        const float Best = S->Career.BestTimes.IsValidIndex(int32(Drill->Kind)) ? S->Career.BestTimes[int32(Drill->Kind)] : 0.f;
+        const bool bRecord = Best > 0.f && FMath::IsNearlyEqual(Best, Drill->Elapsed, .001f);
+        const float Top = Y*.5f-110;
+        Box(X-260,Top,520,220,Ink);
+        Center(X,Top+36,24,AFutChallenge::Title(Drill->Kind) + TEXT(" concluído"),Mint);
+        Center(X,Top+94,44,FutKeys::Clock(Drill->Elapsed,true),FLinearColor::White);
+        Center(X,Top+140,14,bRecord ? FString(TEXT("NOVO RECORDE!")) : FString::Printf(TEXT("Recorde  %s     •     %d tentativas"),*FutKeys::Clock(Best,true),Drill->Attempts),bRecord ? ShotColor : Muted);
+        Center(X,Top+190,14,TEXT("R  Repetir      F1  Menu"),Mint);
+    }
+    else if (Score.bFinished)
+    {
+        const float PanelHeight = 186+34*Match->Athletes.Num();
         const float Top = FMath::Max(126.f,(Y-PanelHeight)*.5f);
         const bool bBlue = bKnockout ? Remaining[0] > 0 : Score.Blue>Score.Coral;
         Box(X-300,Top,600,PanelHeight,Ink);
@@ -281,27 +345,55 @@ int32 UFutMatchWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geom
         Center(X+110,Top+81,12,TEXT("CHUTES"),Muted);
         Center(X+220,Top+81,12,TEXT("DEFESAS"),Muted);
         int32 I=0;
-        for (const auto& A : Match->Athletes)
+        for (int32 Seat = 0; Seat < Match->Athletes.Num(); ++Seat)
         {
+            const auto* A = Match->Athletes[Seat].Get();
             if (!IsValid(A)) continue;
             const float RowY = Top+114+34*I++;
-            if (I%2) Box(X-284,RowY-16,568,32,FLinearColor(.04f,.065f,.11f,.72f));
-            Text(X-270,RowY-11,14,A->Profile.DisplayName.Left(11),bKnockout && A->bEliminated ? Muted : (A->Profile.Team ? Coral : Blue));
+            const bool bMvp = Seat == Score.Mvp;
+            if (bMvp) Box(X-284,RowY-16,568,32,FLinearColor(ShotColor.R,ShotColor.G,ShotColor.B,.16f));
+            else if (I%2) Box(X-284,RowY-16,568,32,FLinearColor(.04f,.065f,.11f,.72f));
+            Text(X-270,RowY-11,14,(bMvp ? FString(TEXT("★ ")) : FString()) + A->Profile.DisplayName.Left(11),bKnockout && A->bEliminated ? Muted : (A->Profile.Team ? Coral : Blue));
             Center(X+8,RowY,14,FString::FromInt(A->Goals),FLinearColor::White);
             Center(X+110,RowY,14,FString::FromInt(A->Shots),FLinearColor::White);
             Center(X+220,RowY,14,FString::FromInt(A->Saves),FLinearColor::White);
         }
+        if (Match->Athletes.IsValidIndex(Score.Mvp) && IsValid(Match->Athletes[Score.Mvp]))
+            Center(X,Top+PanelHeight-58,13,TEXT("★  MELHOR DA PARTIDA  •  ") + Match->Athletes[Score.Mvp]->Profile.DisplayName.Left(18).ToUpper(),ShotColor);
         Center(X,Top+PanelHeight-28,14,PC->HasAuthority() ? TEXT("R  Revanche      F1  Menu") : TEXT("Aguardando anfitrião      F1  Menu"),Mint);
     }
-    else if (Score.GoalPause > 0.f)
+    else if (Score.GoalPause > AFutMatch::ReplayTime)
     {
-        const float Progress = FMath::Clamp((1.35f-Score.GoalPause)/.24f,0.f,1.f);
-        const float BannerY = Y*.34f+FMath::InterpEaseOut(28.f,0.f,Progress,3.f);
-        const float HalfWidth = Elimination.IsEmpty() ? 112.f : 168.f;
-        Box(X-HalfWidth,BannerY-46,HalfWidth*2,92,Ink);
-        Box(X-HalfWidth+22,BannerY+37,(HalfWidth*2-44)*FMath::Clamp(Score.GoalPause/1.35f,0.f,1.f),3,Mint);
-        Center(X,BannerY-(Elimination.IsEmpty() ? 4 : 16),36,TEXT("GOL!"),Mint);
-        if (!Elimination.IsEmpty()) Center(X,BannerY+18,13,Elimination,Muted);
+        // Celebration: GOL! with the scorer's name, sliding in.
+        const float Shown = AFutMatch::GoalPauseTime - Score.GoalPause;
+        const float Progress = FMath::Clamp(Shown/.24f,0.f,1.f);
+        const float BannerY = Y*.3f+FMath::InterpEaseOut(28.f,0.f,Progress,3.f);
+        const auto* Scorer = Match->Athletes.IsValidIndex(Score.Scorer) ? Match->Athletes[Score.Scorer].Get() : nullptr;
+        const FString Name = IsValid(Scorer) ? Scorer->Profile.DisplayName.Left(18).ToUpper() : FString();
+        const FString Detail = !Elimination.IsEmpty() ? Elimination : Name;
+        const float HalfWidth = Detail.IsEmpty() ? 112.f : 178.f;
+        Box(X-HalfWidth,BannerY-50,HalfWidth*2,100,Ink);
+        if (IsValid(Scorer)) Box(X-HalfWidth,BannerY-50,6,100,Scorer->Profile.Team ? Coral : Blue);
+        Box(X-HalfWidth+22,BannerY+41,(HalfWidth*2-44)*FMath::Clamp((Score.GoalPause-AFutMatch::ReplayTime)/AFutMatch::CelebrateTime,0.f,1.f),3,Mint);
+        Center(X,BannerY-(Detail.IsEmpty() ? 4 : 14),38,TEXT("GOL!"),Mint);
+        if (!Detail.IsEmpty()) Center(X,BannerY+22,14,Detail,Elimination.IsEmpty() ? FLinearColor::White : Muted);
+    }
+    // Room messages (someone left, the host closed the room) fade after a few seconds.
+    const double NoticeAge = FPlatformTime::Seconds() - S->NoticeTime;
+    if (!S->Notice.IsEmpty() && NoticeAge < 4.5)
+    {
+        const float Alpha = 1.f - FMath::SmoothStep(3.6f,4.5f,float(NoticeAge));
+        const FVector2f Extent(Measure->Measure(FStringView(S->Notice),FCoreStyle::GetDefaultFontStyle("Bold",14)));
+        Box(X-Extent.X*.5f-22,136,Extent.X+44,38,FLinearColor(Ink.R,Ink.G,Ink.B,Ink.A*Alpha));
+        Center(X,155,14,S->Notice,FLinearColor(1.f,.78f,.4f,Alpha));
+    }
+    // Guests see their connection quality in a corner.
+    if (GetWorld()->GetNetMode() == NM_Client && PC->PlayerState)
+    {
+        const int32 Ping = FMath::RoundToInt(PC->PlayerState->GetPingInMilliseconds());
+        const FLinearColor PingColor = Ping < 80 ? Mint : Ping < 160 ? ShotColor : Coral;
+        Box(Screen.X-132,22,108,30,Ink);
+        Center(Screen.X-78,37,12,FString::Printf(TEXT("%d ms"),Ping),PingColor);
     }
     return Layer;
 }

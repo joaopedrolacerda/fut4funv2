@@ -44,8 +44,13 @@ void AFutGameMode::Logout(AController* Exiting)
     if (!S->Players.IsValidIndex(Departed)) return;
     if (S->bPlaying)
     {
-        S->OnInterrupted.Broadcast();
-        S->Leave();
+        // The match goes on without them: their athlete stands still. Tell everyone why.
+        const FString Name = S->Players[Departed].DisplayName.IsEmpty() ? FString::Printf(TEXT("P%d"), Departed + 1) : S->Players[Departed].DisplayName;
+        const FString Message = Name + TEXT(" saiu da partida.");
+        S->Notify(Message);
+        for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+            if (auto* Other = Cast<AFutPlayerController>(It->Get()); Other && !Other->IsLocalController() && Other != PC)
+                Other->ClientNotice(Message);
         return;
     }
     S->Players.RemoveAt(Departed);

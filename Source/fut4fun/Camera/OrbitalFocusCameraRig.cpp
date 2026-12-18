@@ -108,6 +108,35 @@ void AOrbitalFocusCameraRig::Tick(float Dt)
     else BurstAge += Dt;
     LastBurstCount = A->BurstCount;
     if (bFocusing && (!Subject.IsValid() || A->bEliminated)) FocusOn(nullptr);
+    // After a goal: orbit the scorer, then cut to a broadcast angle for the replay, then cut back.
+    const auto& Snap = Match->Snapshot;
+    const bool bCelebrating = !Snap.bFinished && Snap.GoalPause > AFutMatch::ReplayTime && Match->Athletes.IsValidIndex(Snap.Scorer)
+        && IsValid(Match->Athletes[Snap.Scorer]);
+    const uint8 NextShot = Snap.bReplay && !Snap.bFinished ? 2 : bCelebrating ? 1 : 0;
+    if (NextShot != Shot)
+    {
+        if (bFocusing) FocusOn(nullptr);
+        FromLocation = Lens->GetComponentLocation();
+        FromRotation = Lens->GetComponentQuat();
+        FromFov = Lens->FieldOfView;
+        FromStop = Lens->PostProcessSettings.DepthOfFieldFstop;
+        FromDistance = Lens->PostProcessSettings.DepthOfFieldFocalDistance;
+        // A replay starts and ends on a cut, like television; the celebration glides in.
+        Time = (NextShot == 2 || Shot == 2) ? 100.f : 0.f;
+        if (NextShot == 1)
+        {
+            // Swing around the scorer from wherever the camera is to a three-quarter front view,
+            // along a circle so the camera never passes through them.
+            const AActor* Hero = Match->Athletes[Snap.Scorer];
+            const FVector ToCamera = Lens->GetComponentLocation() - Hero->GetActorLocation();
+            OrbitStartYaw = ToCamera.Rotation().Yaw;
+            OrbitEndYaw = OrbitStartYaw + FMath::FindDeltaAngleDegrees(OrbitStartYaw, Hero->GetActorRotation().Yaw + 35.f);
+            OrbitStartDistance = ToCamera.Size2D();
+            OrbitStartHeight = Lens->GetComponentLocation().Z;
+            OrbitStartLook = Lens->GetComponentLocation() + Lens->GetForwardVector() * OrbitStartDistance;
+        }
+        Shot = NextShot;
+    }
     FVector P = A->GetActorLocation();
     P.Z = 0;
     const FVector BallPos = Match->Ball->GetActorLocation();
@@ -156,13 +185,33 @@ void AOrbitalFocusCameraRig::Tick(float Dt)
         Anchor = Look = IFutFocusable::Execute_GetFocusPoint(Subject.Get());
         Offset = FocusOffset;
     }
-    const FVector Goal = Anchor+Forward*Offset.X+Right*Offset.Y+FVector(0,0,Offset.Z);
+    FVector Goal = Anchor+Forward*Offset.X+Right*Offset.Y+FVector(0,0,Offset.Z);
+    float ShotZoom = 0.f;
+    if (Shot == 1)
+    {
+        const float Swing = FMath::SmoothStep(0.f, 1.1f, Time + Dt);
+        const FVector Hero = Match->Athletes[Snap.Scorer]->GetActorLocation() - FVector(0,0,92);
+        const float OrbitYaw = FMath::Lerp(OrbitStartYaw, OrbitEndYaw, Swing) + CelebrateOrbit * Time * Swing;
+        const float Radius = FMath::Lerp(OrbitStartDistance, CelebrateDistance, Swing);
+        Goal = Hero + FRotator(0, OrbitYaw, 0).Vector() * Radius;
+        Goal.Z = FMath::Lerp(OrbitStartHeight, CelebrateHeight, Swing);
+        Look = FMath::Lerp(OrbitStartLook, Hero + FVector(0,0,115), Swing);
+        ShotZoom = 18.f * Swing;
+    }
+    else if (Shot == 2)
+    {
+        // Watch from the touchline nearer the camera's side, trailing the ball like a TV camera.
+        const double Sign = Lens->GetComponentLocation().Y >= 0 ? 1. : -1.;
+        Goal = FVector(BallPos.X * .82, Sign * ReplaySide, ReplayHeight);
+        Look = BallPos;
+        ShotZoom = ReplayZoom;
+    }
     const float Ratio = H > 0 ? float(W)/H : 16.f/9.f;
     const float Horizontal = 2*FMath::RadiansToDegrees(FMath::Atan(FMath::Tan(FMath::DegreesToRadians(VerticalFov*.5f))*Ratio));
     Time += Dt;
-    const float T = FMath::Min(1.f,Time/FMath::Max(.05f,bFocusing ? FocusSeconds : ReturnSeconds));
-    float Weight = FMath::InterpEaseInOut(0.f,1.f,T,FMath::Max(1.f,BlendExp));
-    if (Ease)
+    const float T = FMath::Min(1.f,Time/FMath::Max(.05f,bFocusing || Shot == 1 ? FocusSeconds : ReturnSeconds));
+    float Weight = Shot == 1 ? 1.f : FMath::InterpEaseInOut(0.f,1.f,T,FMath::Max(1.f,BlendExp));
+    if (Ease && Shot != 1)
     {
         float Start, End;
         Ease->GetTimeRange(Start, End);
@@ -173,10 +222,11 @@ void AOrbitalFocusCameraRig::Tick(float Dt)
     SetActorLocationAndRotation(FMath::Lerp(FromLocation,Goal,Weight),
         FQuat::Slerp(FromRotation,(Look-Goal).Rotation().Quaternion(),Weight));
     const float Kick = bFocusing ? 0.f : BurstFovKick * FMath::SmoothStep(0.f,.08f,BurstAge) * (1-FMath::SmoothStep(.12f,.6f,BurstAge));
-    Lens->SetFieldOfView(FMath::Lerp(FromFov,Horizontal-(bFocusing ? FovReduction : 0),Weight) + Kick);
+    Lens->SetFieldOfView(Shot == 1 ? FMath::Lerp(FromFov, Horizontal - ShotZoom, FMath::SmoothStep(0.f, 1.1f, Time))
+        : FMath::Lerp(FromFov,Horizontal-(bFocusing ? FovReduction : ShotZoom),Weight) + (Shot ? 0.f : Kick));
     auto& PP = Lens->PostProcessSettings;
     PP.DepthOfFieldFstop = FMath::Lerp(FromStop,bFocusing ? FocusAperture : WideAperture,Weight);
-    const float FocusDistance = FVector::Distance(Lens->GetComponentLocation(),bFocusing ? Look : BallPos);
+    const float FocusDistance = FVector::Distance(Lens->GetComponentLocation(),bFocusing || Shot == 1 ? Look : BallPos);
     PP.DepthOfFieldFocalDistance = FMath::FInterpTo(PP.DepthOfFieldFocalDistance,FMath::Lerp(FromDistance,FocusDistance,Weight),Dt,DofRate);
 }
 

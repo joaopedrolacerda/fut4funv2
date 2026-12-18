@@ -31,6 +31,9 @@ public:
     virtual void NativeOnInitialized() override;
     virtual void NativeTick(const FGeometry& Geometry, float Delta) override;
     virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+    virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
+    static FString ModeName(const FFutMatchSettings& Rules);
+    static void NextMode(FFutMatchSettings& Rules);
 protected:
     UPROPERTY(meta=(BindWidget)) TObjectPtr<class UBackgroundBlur> Blur;
     UPROPERTY(meta=(BindWidget)) TObjectPtr<class UVerticalBox> MenuBody;
@@ -76,6 +79,14 @@ private:
     void PlayerEditor(const FFutPlayerProfile& Player);
     void ChangeAppearance(FName Action, int32 Direction);
     void Execute(FName Action);
+    // Pages in FutMenuControls.cpp.
+    void BuildControls();
+    void BuildChallenges();
+    void BuildStats();
+    /** Assign a key to the action being rebound. Returns true when the key was consumed. */
+    bool CaptureKey(const FKey& Key);
+    bool bControlsSecond = false;
+    int32 CapturingAction = INDEX_NONE;
     void Label(const FString& String, int32 Size, FLinearColor Tint);
     void Brand();
     void Button(FName Id, const FString& Caption, bool bPrimary = false);

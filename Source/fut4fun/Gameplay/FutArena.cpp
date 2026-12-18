@@ -287,3 +287,13 @@ void AFutArena::HidePreview()
 
 
 
+
+void AFutCrowd::Cheer(float Amount, float Time)
+{
+    const float Dt = FMath::Clamp(Time - LastTime, 0.f, .1f);
+    LastTime = Time;
+    Level = FMath::FInterpTo(Level, FMath::Clamp(Amount, 0.f, 1.f), Dt, Amount > Level ? 6.f : 1.5f);
+    // A quick hop for the celebration, a restless sway while the ball is near a goal.
+    const float Hop = FMath::Abs(FMath::Sin(Time * 8.5f)) * 16.f;
+    RootComponent->SetRelativeLocation(FVector(0, 0, Level * Hop));
+}

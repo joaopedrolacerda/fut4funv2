@@ -4,6 +4,8 @@
 #include "Net/FutTunnel.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "TimerManager.h"
+#include "Misc/CommandLine.h"
 #include "Kismet/GameplayStatics.h"
 #include "Interfaces/IPv4/IPv4Address.h"
 #include "SocketSubsystem.h"
@@ -20,6 +22,7 @@ void UFutSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
     P1.DisplayName = TEXT("P1");
     P2.DisplayName = TEXT("P2");
     P2.Seat = P2.Team = P2.RosterIndex = 1;
+    Career.BestTimes.SetNum(int32(EFutChallenge::Count));
     Tunnel = MakeShared<FFutTunnel>();
     GEngine->OnNetworkFailure().AddUObject(this, &ThisClass::NetworkFailure);
 }
@@ -39,7 +42,32 @@ void UFutSessionSubsystem::NetworkFailure(UWorld* World, UNetDriver* Driver, ENe
     Players.Reset();
     Settings.Mode = EFutMode::Training;
     OnInterrupted.Broadcast();
-    Fail(Reason);
+    // Explain the disconnect in plain words; the engine's reason is only useful as a detail.
+    FString Message = HostFarewell;
+    if (Message.IsEmpty())
+    {
+        switch (Kind)
+        {
+        case ENetworkFailure::ConnectionLost:
+        case ENetworkFailure::ConnectionTimeout:
+            Message = TEXT("A conexão com a sala caiu. O anfitrião pode ter saído ou a internet oscilou.");
+            break;
+        case ENetworkFailure::PendingConnectionFailure:
+            Message = TEXT("Não foi possível entrar na sala. Confira o convite e se o anfitrião ainda está nela.");
+            break;
+        default:
+            Message = TEXT("A sala foi encerrada.");
+            break;
+        }
+        if (!Reason.IsEmpty()) Message += TEXT(" (") + Reason + TEXT(")");
+    }
+    HostFarewell.Reset();
+    Fail(Message);
+}
+void UFutSessionSubsystem::Notify(const FString& Message)
+{
+    Notice = Message;
+    NoticeTime = FPlatformTime::Seconds();
 }
 void UFutSessionSubsystem::Fail(const FString& Reason)
 {
@@ -93,6 +121,14 @@ void UFutSessionSubsystem::Host()
     LocalSeat = P1.Seat = 0;
     Players = {P1};
     LastError.Reset();
+    // -FutNoTunnel keeps a room on the local network only (automated tests, offline play).
+    if (FParse::Param(FCommandLine::Get(), TEXT("FutNoTunnel")))
+    {
+        Invite = LanInvite;
+        TunnelStatus = TEXT("Só rede local");
+        SyncRoom();
+        return;
+    }
     TunnelStatus = TEXT("Preparando convite online…");
     SyncRoom();
 
@@ -206,8 +242,9 @@ void UFutSessionSubsystem::StartMatch(EFutMode Mode)
         if (Mode == EFutMode::Local) Players.Add(P2);
     }
     Settings.Mode = Mode;
-    if (Mode == EFutMode::Training) Settings.bKnockout = false;
-    Settings.GoalLimit = Mode == EFutMode::Training ? 0 : (Settings.GoalLimit > 0 ? Settings.GoalLimit : 5);
+    // A competitive match always ends somehow. Practice rules are applied by the match itself.
+    if ((Mode == EFutMode::Local || Mode == EFutMode::Host) && Settings.GoalLimit <= 0 && Settings.TimeLimit <= 0 && !Settings.bKnockout)
+        Settings.GoalLimit = 5;
     LocalSeat = 0;
     bPlaying = true;
     if (!GetWorld()->SpawnActor<AFutMatch>())
@@ -218,7 +255,33 @@ void UFutSessionSubsystem::StartMatch(EFutMode Mode)
     SyncRoom();
     OnMatchStarted.Broadcast(Players.Num(), 0, Settings.GoalLimit);
 }
+void UFutSessionSubsystem::StartChallenge(EFutChallenge Challenge)
+{
+    Settings.Challenge = Challenge;
+    StartMatch(EFutMode::Challenge);
+}
 void UFutSessionSubsystem::Leave()
+{
+    // A host with guests says goodbye first, so their screens explain why the room closed.
+    if (GetWorld()->GetNetMode() == NM_ListenServer && !GetWorld()->GetTimerManager().IsTimerActive(LeaveTimer))
+    {
+        bool bGuests = false;
+        for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+            if (auto* PC = Cast<AFutPlayerController>(It->Get()); PC && !PC->IsLocalController())
+            {
+                PC->ClientFarewell(TEXT("O anfitrião encerrou a sala."));
+                bGuests = true;
+            }
+        if (bGuests)
+        {
+            UGameplayStatics::SetGamePaused(GetWorld(), false);
+            GetWorld()->GetTimerManager().SetTimer(LeaveTimer, FTimerDelegate::CreateUObject(this, &ThisClass::FinishLeave), .35f, false);
+            return;
+        }
+    }
+    FinishLeave();
+}
+void UFutSessionSubsystem::FinishLeave()
 {
     UGameplayStatics::SetGamePaused(GetWorld(), false);
     bPlaying = false;

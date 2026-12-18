@@ -32,6 +32,10 @@ public:
     UPROPERTY(BlueprintAssignable) FFutRoomChanged OnPauseChanged;
     UFUNCTION(BlueprintCallable) void ApplyCursor();
     UFUNCTION(BlueprintCallable) void CancelFocus();
+    /** Re-read the session's key bindings into the input mapping. */
+    void ApplyBindings();
+    UFUNCTION(Client, Reliable) void ClientNotice(const FString& Message);
+    UFUNCTION(Client, Reliable) void ClientFarewell(const FString& Message);
     UFUNCTION(Client, Reliable) void ClientRoom(const FFutMatchSettings& Rules, const TArray<FFutPlayerProfile>& Profiles, int32 MySeat, bool bMatch);
     UFUNCTION(Server, Reliable) void ServerProfile(const FFutPlayerProfile& Profile);
     UFUNCTION(Server, Unreliable) void ServerMove(FFutPlayerInput Frame);
@@ -44,6 +48,8 @@ public:
 private:
     UPROPERTY() TObjectPtr<UInputMappingContext> Context;
     UPROPERTY() TArray<TObjectPtr<UInputAction>> Actions;
+    UPROPERTY() TObjectPtr<UInputAction> ShootAction;
+    UPROPERTY() TObjectPtr<UInputAction> CancelAction;
     UPROPERTY() TObjectPtr<AActor> Focused;
     TOptional<FVector2D> PressPixel;
     bool bSecondCharge = false;
@@ -55,4 +61,7 @@ private:
     void Cancel();
     void Deliver(int32 Index, FFutPlayerInput Frame);
     FFutPlayerInput ReadInput(bool bSecond) const;
+    bool Down(bool bSecond, EFutAction Action) const;
+    bool Pressed(bool bSecond, EFutAction Action) const;
+    bool Released(bool bSecond, EFutAction Action) const;
 };

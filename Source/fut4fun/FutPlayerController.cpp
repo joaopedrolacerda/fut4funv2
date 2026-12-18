@@ -53,28 +53,64 @@ void AFutPlayerController::SetupInputComponent()
 {
     Super::SetupInputComponent();
     auto* Input = CastChecked<UEnhancedInputComponent>(InputComponent);
-    auto* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer());
-    if (!Sub) return;
-    if (Context) Sub->RemoveMappingContext(Context);
     Actions.Reset();
-    Context = NewObject<UInputMappingContext>(this);
-    auto Bind = [this](FKey Key, FKey Alternative)
+    auto MakeAction = [this]()
     {
         auto* Action = NewObject<UInputAction>(this);
         Action->ValueType = EInputActionValueType::Boolean;
         Action->bTriggerWhenPaused = true;
         Actions.Add(Action);
-        Context->MapKey(Action, Key);
-        Context->MapKey(Action, Alternative);
         return Action;
     };
-    auto* Shoot = Bind(EKeys::LeftMouseButton, EKeys::Gamepad_RightTrigger);
-    Input->BindAction(Shoot, ETriggerEvent::Started, this, &ThisClass::ShootStart);
-    Input->BindAction(Shoot, ETriggerEvent::Completed, this, &ThisClass::ShootEnd);
-    auto* CancelAction = Bind(EKeys::Escape, EKeys::Gamepad_FaceButton_Right);
-    Context->MapKey(CancelAction, EKeys::Gamepad_Special_Right);
+    ShootAction = MakeAction();
+    CancelAction = MakeAction();
+    Input->BindAction(ShootAction, ETriggerEvent::Started, this, &ThisClass::ShootStart);
+    Input->BindAction(ShootAction, ETriggerEvent::Completed, this, &ThisClass::ShootEnd);
     Input->BindAction(CancelAction, ETriggerEvent::Started, this, &ThisClass::Cancel);
+    ApplyBindings();
+}
+void AFutPlayerController::ApplyBindings()
+{
+    auto* Sub = GetLocalPlayer() ? ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()) : nullptr;
+    if (!Sub || !ShootAction || !CancelAction) return;
+    if (Context) Sub->RemoveMappingContext(Context);
+    auto* S = GetGameInstance()->GetSubsystem<UFutSessionSubsystem>();
+    S->Keys.Sanitize();
+    Context = NewObject<UInputMappingContext>(this);
+    Context->MapKey(ShootAction, S->Keys.Get(false, EFutAction::Shoot));
+    Context->MapKey(ShootAction, EKeys::Gamepad_RightTrigger);
+    Context->MapKey(CancelAction, EKeys::Escape);
+    Context->MapKey(CancelAction, EKeys::Gamepad_FaceButton_Right);
+    Context->MapKey(CancelAction, EKeys::Gamepad_Special_Right);
     Sub->AddMappingContext(Context, 0);
+}
+void AFutPlayerController::ClientNotice_Implementation(const FString& Message)
+{
+    GetGameInstance()->GetSubsystem<UFutSessionSubsystem>()->Notify(Message);
+}
+void AFutPlayerController::ClientFarewell_Implementation(const FString& Message)
+{
+    // The room is closing. Leave now rather than wait for the connection to time out,
+    // and keep the reason on screen in the menu.
+    auto* S = GetGameInstance()->GetSubsystem<UFutSessionSubsystem>();
+    S->HostFarewell = Message;
+    S->Leave();
+    S->Fail(Message);
+}
+bool AFutPlayerController::Down(bool bSecond, EFutAction Action) const
+{
+    const FKey Key = GetGameInstance()->GetSubsystem<UFutSessionSubsystem>()->Keys.Get(bSecond, Action);
+    return Key.IsValid() && IsInputKeyDown(Key);
+}
+bool AFutPlayerController::Pressed(bool bSecond, EFutAction Action) const
+{
+    const FKey Key = GetGameInstance()->GetSubsystem<UFutSessionSubsystem>()->Keys.Get(bSecond, Action);
+    return Key.IsValid() && WasInputKeyJustPressed(Key);
+}
+bool AFutPlayerController::Released(bool bSecond, EFutAction Action) const
+{
+    const FKey Key = GetGameInstance()->GetSubsystem<UFutSessionSubsystem>()->Keys.Get(bSecond, Action);
+    return Key.IsValid() && WasInputKeyJustReleased(Key);
 }
 bool AFutPlayerController::InputKey(const FInputKeyEventArgs& Args)
 {
@@ -187,19 +223,19 @@ FFutPlayerInput AFutPlayerController::ReadInput(bool bSecond) const
     F.bCharging = bSecond ? bSecondCharge : bCharging;
     if (bSecond)
     {
-        F.Move = FVector2D(IsInputKeyDown(EKeys::Up) - IsInputKeyDown(EKeys::Down),
-                           IsInputKeyDown(EKeys::Right) - IsInputKeyDown(EKeys::Left)).GetSafeNormal();
+        F.Move = FVector2D(Down(true, EFutAction::Up) - Down(true, EFutAction::Down),
+                           Down(true, EFutAction::Right) - Down(true, EFutAction::Left)).GetSafeNormal();
         F.Aim = FVector2D::ZeroVector;
-        F.bSprint = IsInputKeyDown(EKeys::NumPadZero);
-        F.bLob = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
-        F.bSlide = WasInputKeyJustPressed(EKeys::Decimal);
-        F.bJump = WasInputKeyJustPressed(EKeys::NumPadOne);
+        F.bSprint = Down(true, EFutAction::Sprint);
+        F.bLob = Down(true, EFutAction::Lob);
+        F.bSlide = Pressed(true, EFutAction::Slide);
+        F.bJump = Pressed(true, EFutAction::Jump);
         return F;
     }
-    F.bLob = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl) || IsInputKeyDown(EKeys::Gamepad_LeftTrigger);
-    F.bSprint = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::Gamepad_LeftShoulder);
-    F.bSlide = WasInputKeyJustPressed(EKeys::RightMouseButton) || WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Left);
-    F.bJump = WasInputKeyJustPressed(EKeys::SpaceBar) || WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom);
+    F.bLob = Down(false, EFutAction::Lob) || IsInputKeyDown(EKeys::Gamepad_LeftTrigger);
+    F.bSprint = Down(false, EFutAction::Sprint) || IsInputKeyDown(EKeys::Gamepad_LeftShoulder);
+    F.bSlide = Pressed(false, EFutAction::Slide) || WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Left);
+    F.bJump = Pressed(false, EFutAction::Jump) || WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom);
     FVector View;
     FRotator Rot;
     GetPlayerViewPoint(View, Rot);
@@ -207,8 +243,8 @@ FFutPlayerInput AFutPlayerController::ReadInput(bool bSecond) const
     const FVector2D Right(-Forward.Y, Forward.X);
     const FVector2D LeftStick = GetGamepadStick(false);
     const FVector2D RightStick = GetGamepadStick(true);
-    F.Move = (Forward * (IsInputKeyDown(EKeys::W) - IsInputKeyDown(EKeys::S) + LeftStick.Y)
-        + Right * (IsInputKeyDown(EKeys::D) - IsInputKeyDown(EKeys::A) + LeftStick.X)).GetClampedToMaxSize(1.);
+    F.Move = (Forward * (Down(false, EFutAction::Up) - Down(false, EFutAction::Down) + LeftStick.Y)
+        + Right * (Down(false, EFutAction::Right) - Down(false, EFutAction::Left) + LeftStick.X)).GetClampedToMaxSize(1.);
     F.Aim = Forward;
     if (bUsingGamepad)
     {
@@ -241,8 +277,14 @@ void AFutPlayerController::PlayerTick(float DeltaTime)
     if (WasInputKeyJustPressed(EKeys::F1)) return S->Leave();
     if (UGameplayStatics::IsGamePaused(this)) return;
     bool bMatchFinished = false;
-    for (TActorIterator<AFutMatch> It(GetWorld()); It; ++It) { bMatchFinished = It->Snapshot.bFinished; break; }
-    if (WasInputKeyJustPressed(EKeys::Q) || (!bMatchFinished && WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top)))
+    AFutMatch* Game = nullptr;
+    for (TActorIterator<AFutMatch> It(GetWorld()); It; ++It) { Game = *It; bMatchFinished = It->Snapshot.bFinished; break; }
+    // The host (or a shared screen) may cut the goal celebration and replay short.
+    if (HasAuthority() && Game && Game->Snapshot.GoalPause > 0 && !bMatchFinished
+        && (Pressed(false, EFutAction::Shoot) || Pressed(false, EFutAction::Jump) || WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom)
+            || (S->Settings.Mode == EFutMode::Local && Pressed(true, EFutAction::Shoot))))
+        Game->SkipReplay();
+    if (Pressed(false, EFutAction::Camera) || (!bMatchFinished && WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top)))
         bPlayerCamera = !bPlayerCamera;
     if (HasAuthority() && bMatchFinished && (WasInputKeyJustPressed(EKeys::R) || WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top)))
         for (TActorIterator<AFutMatch> It(GetWorld()); It; ++It) It->RestartIfFinished();
@@ -270,10 +312,10 @@ void AFutPlayerController::PlayerTick(float DeltaTime)
     if (S->Settings.Mode == EFutMode::Local)
     {
         if (bSecondCharge && !FutCanCharge(GetWorld(), 1)) { bSecondCharge = false; SecondPower = 0.f; }
-        if (WasInputKeyJustPressed(EKeys::Enter)) bSecondCharge = FutCanCharge(GetWorld(), 1);
+        if (Pressed(true, EFutAction::Shoot)) bSecondCharge = FutCanCharge(GetWorld(), 1);
         if (bSecondCharge) SecondPower = FMath::Min(1.f, SecondPower + DeltaTime / .78f);
         auto Other = ReadInput(true);
-        if (bSecondCharge && WasInputKeyJustReleased(EKeys::Enter))
+        if (bSecondCharge && Released(true, EFutAction::Shoot))
         {
             Other.bShoot = true;
             Other.bCharging = bSecondCharge = false;

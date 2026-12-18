@@ -49,6 +49,15 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") FVector PlayerOffset = FVector(-620,120,540);
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") FVector FocusOffset = FVector(-495,110,315);
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") FVector MenuTarget = FVector(0,0,90);
+    // Goal celebration: a front three-quarter view of the scorer at this distance and height (cm),
+    // slowly orbiting at CelebrateOrbit degrees per second.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") float CelebrateDistance = 400.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") float CelebrateHeight = 160.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") float CelebrateOrbit = 14.f;
+    // Replay: a broadcast view from the stand, this far to the side and this high, zoomed in by ReplayZoom degrees.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") float ReplaySide = 2600.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") float ReplayHeight = 900.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera") float ReplayZoom = 38.f;
 private:
     UPROPERTY() TObjectPtr<class AFutArena> Presentation;
     UPROPERTY() TObjectPtr<class AFutMatch> Match;
@@ -59,6 +68,10 @@ private:
     float Yaw = 0, Aim = 0, Time = 0, FromFov = 0, FromStop = 0, FromDistance = 0;
     float BurstAge = 10;
     uint8 LastBurstCount = 0;
+    // 0 following play, 1 celebrating a goal, 2 showing the replay.
+    uint8 Shot = 0;
+    float OrbitStartYaw = 0, OrbitEndYaw = 0, OrbitStartDistance = 0, OrbitStartHeight = 0;
+    FVector OrbitStartLook = FVector::ZeroVector;
     bool bFocusing = false, bFollowing = false;
 };
 

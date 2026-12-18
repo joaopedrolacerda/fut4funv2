@@ -41,6 +41,7 @@ public:
     UPROPERTY(BlueprintReadOnly) float LandingWeight = 0;
     UPROPERTY(BlueprintReadOnly) float BurstWeight = 0;
     UPROPERTY(BlueprintReadOnly) float ChestWeight = 0;
+    UPROPERTY(BlueprintReadOnly) float CelebrateWeight = 0;
     // Chest trap pose at full weight: lean back and chest out (degrees), knee give (cm), arm spread (degrees).
     UPROPERTY(EditAnywhere, BlueprintReadWrite) float ChestLean = 14;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) float ChestDip = 6;

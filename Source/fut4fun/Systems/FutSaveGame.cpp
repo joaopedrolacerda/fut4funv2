@@ -1,9 +1,21 @@
 #include "Systems/FutSaveGame.h"
 #include "FutSessionSubsystem.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "HAL/IConsoleManager.h"
 
+FString UFutSaveGame::SlotName()
+{
+    static const bool bTest = FString(FCommandLine::Get()).Contains(TEXT("-ExecCmds=Fut."));
+    return bTest ? TEXT("FutTestPreferences") : TEXT("FutPreferences");
+}
 void UFutSaveGame::LoadInto(UFutSessionSubsystem* S)
 {
+    // Controls and records belong to this computer, whatever room we are in.
+    S->Keys = Keys;
+    S->Keys.Sanitize();
+    S->Career = Career;
+    S->Career.BestTimes.SetNum(int32(EFutChallenge::Count));
     if (S->bPlaying || S->Settings.Mode == EFutMode::Client || S->Settings.Mode == EFutMode::Host) return;
     S->Settings = Settings;
     S->Settings.Mode = EFutMode::Training;
@@ -34,10 +46,25 @@ bool UFutSaveGame::SaveFrom(UFutSessionSubsystem* S, const FFutPlayerProfile* Fi
     bLockCursor = S->bLockCursor;
     bCrowd = S->bCrowd;
     Volume = S->Volume;
-    if (!UGameplayStatics::SaveGameToSlot(this, TEXT("FutPreferences"), 0))
+    Keys = S->Keys;
+    Career = S->Career;
+    if (!UGameplayStatics::SaveGameToSlot(this, SlotName(), 0))
     {
         S->Fail(TEXT("Não foi possível salvar as preferências."));
         return false;
     }
     return true;
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+// Clears the career numbers and drill records of the player's save, keeping every preference.
+static FAutoConsoleCommand ResetCareer(TEXT("Fut.ResetCareer"), TEXT("Zero the career and drill records in the player's save"),
+    FConsoleCommandDelegate::CreateLambda([]()
+    {
+        auto* Save = Cast<UFutSaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("FutPreferences"), 0));
+        if (!Save) { UE_LOG(LogTemp, Display, TEXT("FutResetCareer PASS no save")); return; }
+        Save->Career = FFutCareer();
+        const bool bOk = UGameplayStatics::SaveGameToSlot(Save, TEXT("FutPreferences"), 0);
+        UE_LOG(LogTemp, Display, TEXT("FutResetCareer %s"), bOk ? TEXT("PASS") : TEXT("FAIL"));
+    }));
+#endif
