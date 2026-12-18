@@ -199,29 +199,48 @@ void AFutMatch::Tick(float DeltaSeconds)
     Accumulator = FMath::Min(Accumulator + DeltaSeconds, .25f);
     while (Accumulator >= Dt)
     {
+        SavePrevious();
         if (!Snapshot.bFinished) Step(Dt);
         Accumulator -= Dt;
     }
     if (Snapshot.bReplay) ApplyReplay();
     else
     {
-        PlaceActors();
+        PlaceActors(Snapshot.bFinished ? 1.f : Accumulator / Dt);
         if (Snapshot.Countdown <= 0 && !Snapshot.bFinished && (Snapshot.GoalPause <= 0 || Snapshot.GoalPause > ReplayTime))
             RecordFrame();
     }
 }
 
-void AFutMatch::PlaceActors()
+void AFutMatch::SavePrevious()
 {
-    if (Ball) Ball->SetActorLocation(Snapshot.Ball);
+    PrevBall = Snapshot.Ball;
+    PrevPositions.SetNum(Runners.Num());
+    PrevFacings.SetNum(Runners.Num());
+    for (int32 I = 0; I < Runners.Num(); ++I)
+    {
+        PrevPositions[I] = Runners[I].Position;
+        PrevFacings[I] = Runners[I].Facing;
+    }
+}
+
+void AFutMatch::PlaceActors(float Alpha)
+{
+    const bool bBlend = Alpha < 1.f && PrevPositions.Num() == Runners.Num();
+    Alpha = FMath::Clamp(Alpha, 0.f, 1.f);
+    if (Ball) Ball->SetActorLocation(bBlend ? FMath::Lerp(PrevBall, Snapshot.Ball, Alpha) : Snapshot.Ball);
     for (int32 I = 0; I < Runners.Num(); ++I)
     {
         auto& R = Runners[I];
         auto* A = Athletes[I].Get();
         if (!A || A->bEliminated) continue;
         A->RunVelocity = Snapshot.GoalPause > 0 && Snapshot.GoalPause <= ReplayTime ? FVector::ZeroVector : R.Motion;
-        A->SetActorLocationAndRotation(R.Position + FVector(0,0,92), R.Facing.Rotation());
+        const FVector Position = bBlend ? FMath::Lerp(PrevPositions[I], R.Position, Alpha) : R.Position;
+        const FQuat Facing = bBlend ? FQuat::Slerp(PrevFacings[I].ToOrientationQuat(), R.Facing.ToOrientationQuat(), Alpha)
+                                    : R.Facing.ToOrientationQuat();
+        A->SetActorLocationAndRotation(Position + FVector(0,0,92), Facing);
     }
+    if (!bBlend) SavePrevious();
 }
 
 void AFutMatch::Step(float Dt)

@@ -1,0 +1,15 @@
+{
+ "about": "fut4fun's own web harness runs (webrun.py run --fixtures Tools/web-fixtures.json). Development stages only: Shipping ignores the switches. The input starts a 1x1 match from the main menu (Enter on the first button), runs player 1 around with WASD and Shift and player 2 with the arrows, and shoots with player 2's Enter.",
+ "fixtures": {
+  "match": {"about": "a 1x1 match: 10 s warm-up after the kick-off, then about 40 s of running, uncapped frame rate (frame time, hitches)",
+            "args": "-log {harness} {time_origin} {frame_log} {marker_log} {exit_after_ready:62} -dpcvars=t.MaxFPS=0,r.VSync=0",
+            "stop_after_ready": 66, "stop_after": 0, "timeout": 420, "expect": {"ready": true, "warmup_s": 12}, "frames": true, "net": "none",
+            "page": ["--input-anchor", "READY", "--input",
+             "3:key=Enter;8:down=KeyW;11:up=KeyW;11:down=KeyD;12:down=ShiftLeft;16:up=KeyD;16:up=ShiftLeft;16:down=KeyA;19:up=KeyA;19:down=KeyS;22:up=KeyS;22:down=KeyW;22:down=KeyD;26:down=ShiftLeft;30:up=KeyW;30:up=KeyD;30:up=ShiftLeft;30:down=ArrowLeft;34:up=ArrowLeft;34:key=Enter;36:down=ArrowUp;40:up=ArrowUp;40:down=KeyW;44:key=Q;48:up=KeyW;48:down=KeyS;48:down=KeyA;54:up=KeyS;54:up=KeyA;55:key=Q;56:shot=match;58:key=Escape;60:shot=pause"]},
+  "record": {"about": "the same run while logging every pipeline it creates (-WebGPUPipelineRecord), for the prewarm lists (pipeline_list.py)",
+             "args": "-log {harness} {time_origin} {marker_log} {exit_after_ready:62} -WebGPUPipelineRecord",
+             "stop_after_ready": 66, "stop_after": 0, "timeout": 420, "expect": {"ready": true}, "frames": false, "net": "none",
+             "page": ["--input-anchor", "READY", "--input",
+              "3:key=Enter;8:down=KeyW;11:up=KeyW;11:down=KeyD;12:down=ShiftLeft;16:up=KeyD;16:up=ShiftLeft;16:down=KeyA;19:up=KeyA;19:down=KeyS;22:up=KeyS;22:down=KeyW;22:down=KeyD;26:down=ShiftLeft;30:up=KeyW;30:up=KeyD;30:up=ShiftLeft;30:down=ArrowLeft;34:up=ArrowLeft;34:key=Enter;36:down=ArrowUp;40:up=ArrowUp;40:down=KeyW;44:key=Q;48:up=KeyW;48:down=KeyS;48:down=KeyA;54:up=KeyS;54:up=KeyA;55:key=Q;58:key=Escape;60:key=Escape"]}
+ }
+}

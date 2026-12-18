@@ -116,7 +116,12 @@ private:
     void AdvanceInNet(float Dt);
     void ApplyReplay();
     void EndGoalPause();
-    void PlaceActors();
+    /** Draws the ball and athletes Alpha of the way from the previous simulation step to the current one, so motion stays smooth
+     *  at any frame rate (the simulation runs at 120 Hz, screens at 30 to 144). Alpha 1 snaps and forgets the previous step. */
+    void PlaceActors(float Alpha = 1.f);
+    void SavePrevious();
+    FVector PrevBall = FVector::ZeroVector;
+    TArray<FVector> PrevPositions, PrevFacings;
     UFUNCTION(NetMulticast, Unreliable) void Cue(EFutCue Sound, float Strength);
     UFUNCTION(NetMulticast, Reliable) void CueReliable(EFutCue Sound, float Strength);
 };
