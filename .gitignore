@@ -4,6 +4,9 @@ Intermediate/
 Saved/
 DerivedDataCache/
 Build/Windows/
+Build/Wasm/*
+# The web page's own files (Portuguese strings) override the engine template.
+!Build/Wasm/Template/
 Plugins/**/Binaries/
 Plugins/**/Intermediate/
 
@@ -25,4 +28,3 @@ Dist/
 *.blend1
 Thumbs.db
 .DS_Store
-Build/Wasm/

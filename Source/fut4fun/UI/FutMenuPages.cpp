@@ -93,8 +93,13 @@ void UFutMenuWidget::Refresh()
         Button("Locker",TEXT("Vestiário    /    ")+(S->P1.bCustom ? S->P1.DisplayName.Left(12) : Athlete(S->P1.RosterIndex)));
         Button("Stats",FString::Printf(TEXT("Estatísticas    /    %d partidas"),S->Career.Matches));
         Button("Settings",TEXT("Configurações"));
+#if FUT_WEB
+        // In the browser there is nothing to update or quit to: offer the full game instead.
+        Button("Release",TEXT("Versão para Windows    /    Com salas online"));
+#else
         Button("Updates",TEXT("Atualizações"));
         Button("Quit",TEXT("Sair"));
+#endif
         break;
     case EFutMenuPage::Locker:
     {
