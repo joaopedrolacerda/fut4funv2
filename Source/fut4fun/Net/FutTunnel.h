@@ -37,6 +37,7 @@ private:
     void Launch(const FString& Args);
     bool Tick(float);
     void PollDns();
+    void Resolved();
     void Finish();
     void Error(const FString& Message);
     FString ReadLog() const;
@@ -53,6 +54,9 @@ private:
     double Deadline = 0;
     double NextDns = 0;
     bool bDnsInFlight = false;
+    /** Lookups that got no usable answer: blocked by a network, antivirus or VPN. */
+    int32 DnsFailures = 0;
+    bool bGoogleDns = false;
     FProcHandle Proc;
     void* Job = nullptr;
     FTSTicker::FDelegateHandle TickHandle;

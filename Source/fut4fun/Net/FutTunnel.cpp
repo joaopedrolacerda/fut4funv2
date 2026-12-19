@@ -287,9 +287,9 @@ void FFutTunnel::PollDns()
     bDnsInFlight = true;
     const uint32 Gen = Generation;
     auto Request = FHttpModule::Get().CreateRequest();
-    Request->SetURL(TEXT("https://cloudflare-dns.com/dns-query?type=A&name=") + Hostname);
+    Request->SetURL((bGoogleDns ? TEXT("https://dns.google/resolve?type=A&name=") : TEXT("https://cloudflare-dns.com/dns-query?type=A&name=")) + Hostname);
     Request->SetHeader(TEXT("Accept"), TEXT("application/dns-json"));
-    Request->SetTimeout(10.f);
+    Request->SetTimeout(5.f);
     TWeakPtr<FFutTunnel> Weak = AsShared();
     Request->OnProcessRequestComplete().BindLambda([Weak, Gen](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
     {
@@ -297,23 +297,40 @@ void FFutTunnel::PollDns()
         if (!This || This->Generation != Gen || This->Step != EStep::WaitDns) return;
         This->bDnsInFlight = false;
         This->NextDns = FPlatformTime::Seconds() + 3.0;
+        constexpr int32 NoError = 0, NameDoesNotExist = 3;
         TSharedPtr<FJsonObject> Json;
-        if (!bOk || !Response.IsValid()
-            || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response->GetContentAsString()), Json) || !Json.IsValid())
-            return;
+        int32 Status = INDEX_NONE;
+        const bool bAnswered = bOk && Response.IsValid()
+            && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response->GetContentAsString()), Json) && Json.IsValid()
+            && Json->TryGetNumberField(TEXT("Status"), Status) && (Status == NoError || Status == NameDoesNotExist);
         const TArray<TSharedPtr<FJsonValue>>* Answer = nullptr;
-        if (Json->GetIntegerField(TEXT("Status")) != 0 || !Json->TryGetArrayField(TEXT("Answer"), Answer) || Answer->IsEmpty())
-            return;
-        UE_LOG(LogFutTunnel, Display, TEXT("%s resolves"), *This->Hostname);
-        if (This->bHost) { This->Finish(); return; }
-        This->Port = FreeLoopbackPort();
-        if (This->Port <= 0) return This->Error(TEXT("Nenhuma porta local livre."));
-        This->Step = EStep::WaitListener;
-        This->Deadline = FPlatformTime::Seconds() + ListenerTimeout;
-        This->OnStatus(TEXT("Conectando pela Cloudflare…"));
-        This->Launch(FString::Printf(TEXT("access tcp --hostname %s --url 127.0.0.1:%d"), *This->Hostname, This->Port));
+        if (bAnswered && Status == NoError && Json->TryGetArrayField(TEXT("Answer"), Answer) && !Answer->IsEmpty())
+        {
+            UE_LOG(LogFutTunnel, Display, TEXT("%s resolves"), *This->Hostname);
+            return This->Resolved();
+        }
+        // A guest asks both services in turn. The host sticks to one that answers, so that it does not
+        // leave "no such name" cached in the other while the name is still being published.
+        if (!bAnswered || !This->bHost) This->bGoogleDns = !This->bGoogleDns;
+        if (bAnswered) return;
+        // Not being able to ask is not the same as the room not existing: after trying both services, go
+        // ahead and let cloudflared use the system's DNS. The host tries longer, as its name is brand new.
+        if (++This->DnsFailures < (This->bHost ? 4 : 2)) return;
+        UE_LOG(LogFutTunnel, Warning, TEXT("Could not look up %s, going ahead without it"), *This->Hostname);
+        This->Resolved();
     });
     Request->ProcessRequest();
+}
+
+void FFutTunnel::Resolved()
+{
+    if (bHost) return Finish();
+    Port = FreeLoopbackPort();
+    if (Port <= 0) return Error(TEXT("Nenhuma porta local livre."));
+    Step = EStep::WaitListener;
+    Deadline = FPlatformTime::Seconds() + ListenerTimeout;
+    OnStatus(TEXT("Conectando pela Cloudflare…"));
+    Launch(FString::Printf(TEXT("access tcp --hostname %s --url 127.0.0.1:%d"), *Hostname, Port));
 }
 
 void FFutTunnel::Finish()
@@ -336,6 +353,8 @@ void FFutTunnel::Stop()
     ++Generation;
     Step = EStep::Idle;
     bDnsInFlight = false;
+    DnsFailures = 0;
+    bGoogleDns = false;
     if (TickHandle.IsValid())
     {
         FTSTicker::GetCoreTicker().RemoveTicker(TickHandle);
