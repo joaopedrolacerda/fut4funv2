@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Containers/Ticker.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "FutTypes.h"
 #include "FutSessionSubsystem.generated.h"
@@ -51,11 +52,16 @@ public:
     UFUNCTION(BlueprintCallable) void UpdateProfile();
     void SyncRoom();
     void Fail(const FString& Reason);
-    static constexpr int32 GamePort = 7777;
+    /** Port the room listens on: 7777, or -FutPort=N so tests can run next to an open game. */
+    static int32 GetGamePort();
 private:
     void Travel(const FString& Address, int32 Port, const FString& Token);
     void SetTunnelStatus(const FString& Status);
     void FinishLeave();
+    /** Gives up on a join the host never answers, whatever the reason. */
+    void WatchJoin();
+    void StopWatchingJoin();
+    FTSTicker::FDelegateHandle JoinWatch;
     FTimerHandle LeaveTimer;
     /** Set when the host told us it was closing the room, to explain the disconnect. */
     FString HostFarewell;

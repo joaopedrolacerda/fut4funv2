@@ -440,6 +440,31 @@ static void RunNetClient(UWorld* World, const TArray<FString>& Args)
     }));
 }
 
+/** A room that cannot be joined must end in an error message back in the menu, never in endless loading. */
+static void RunNetRefused(UWorld* World, const TArray<FString>& Args)
+{
+    if (!World || World->WorldType != EWorldType::Game || Args.IsEmpty()) return;
+    auto* Session = World->GetGameInstance()->GetSubsystem<UFutSessionSubsystem>();
+    const double Limit = Args.Num() > 1 ? FCString::Atod(*Args[1]) : 80.0;
+    const double Start = FPlatformTime::Seconds();
+    Session->Join(Args[0]);
+    // "cancel" presses the waiting screen's button instead of letting the attempt fail by itself.
+    const bool bCancel = Args.Contains(TEXT("cancel"));
+    if (bCancel)
+        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(Session, [Session](float) { Session->Leave(); return false; }), 3.f);
+    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(Session, [Session, Start, Limit, bCancel](float) -> bool
+    {
+        const double Elapsed = FPlatformTime::Seconds() - Start;
+        const bool bOk = (bCancel ? Elapsed > 4.0 : !Session->LastError.IsEmpty()) && Session->Settings.Mode == EFutMode::Training
+            && Session->Players.IsEmpty() && Session->GetWorld() && Session->GetWorld()->GetNetMode() == NM_Standalone;
+        if (!bOk && Elapsed < Limit) return true;
+        UE_LOG(LogTemp, Display, TEXT("FutNetRefused %s seconds=%.1f mode=%d players=%d status=\"%s\" message=\"%s\""),
+            bOk ? TEXT("PASS") : TEXT("FAIL"), Elapsed, int32(Session->Settings.Mode), Session->Players.Num(), *Session->TunnelStatus, *Session->LastError);
+        FPlatformMisc::RequestExit(false);
+        return false;
+    }), 0.1f);
+}
+
 static void RunCustomPreview(UWorld* World)
 {
     if (!World || World->WorldType != EWorldType::Game || World->GetNetMode() != NM_Standalone) return;
@@ -470,5 +495,6 @@ static FAutoConsoleCommandWithWorld CmdGamepad(TEXT("Fut.Gamepad"), TEXT("Verify
 static FAutoConsoleCommandWithWorld CmdCustomPreview(TEXT("Fut.CustomPreview"), TEXT("Capture custom athlete and individualized roster preview"), FConsoleCommandWithWorldDelegate::CreateStatic(&RunCustomPreview));
 static FAutoConsoleCommandWithWorldAndArgs CmdNetHost(TEXT("Fut.NetHost"), TEXT("Host a live UDP 7777 multiplayer verification match"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World){ RunNetHost(World, Args); }));
 static FAutoConsoleCommandWithWorldAndArgs CmdNetClient(TEXT("Fut.NetClient"), TEXT("Join a live UDP 7777 multiplayer verification match"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World){ RunNetClient(World, Args); }));
+static FAutoConsoleCommandWithWorldAndArgs CmdNetRefused(TEXT("Fut.NetRefused"), TEXT("Join a room that cannot be joined and expect an error: <invite> [seconds] [cancel]"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World){ RunNetRefused(World, Args); }));
 }
 #endif

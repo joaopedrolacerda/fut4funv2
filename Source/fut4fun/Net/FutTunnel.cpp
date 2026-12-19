@@ -29,6 +29,8 @@ namespace
     const TCHAR* DownloadUrl = TEXT("https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe");
     constexpr double UrlTimeout = 60.0;
     constexpr double DnsTimeout = 150.0;
+    // The host only shares an invite whose name already resolves, so a guest has little to wait for.
+    constexpr double ClientDnsTimeout = 30.0;
     constexpr double ListenerTimeout = 30.0;
 
     int32 FreeLoopbackPort()
@@ -140,7 +142,7 @@ void FFutTunnel::StartClient(const FString& InHostname, FStatus InStatus, TFunct
     EnsureBinary([this]()
     {
         Step = EStep::WaitDns;
-        Deadline = FPlatformTime::Seconds() + DnsTimeout;
+        Deadline = FPlatformTime::Seconds() + ClientDnsTimeout;
         NextDns = 0;
         OnStatus(TEXT("Procurando a sala…"));
     });
@@ -264,7 +266,8 @@ bool FFutTunnel::Tick(float)
         break;
     }
     case EStep::WaitDns:
-        if (Now > Deadline) Error(TEXT("O endereço da sala ainda não apareceu na internet. Tente de novo."));
+        if (Now > Deadline) Error(bHost ? TEXT("O endereço da sala ainda não apareceu na internet. Tente de novo.")
+            : TEXT("Sala não encontrada. Peça um convite novo: ele muda toda vez que a sala é aberta."));
         else if (!bDnsInFlight && Now >= NextDns) PollDns();
         break;
     case EStep::WaitListener:

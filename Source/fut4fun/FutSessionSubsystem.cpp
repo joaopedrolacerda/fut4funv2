@@ -3,7 +3,9 @@
 #include "Gameplay/FutMatch.h"
 #include "Net/FutTunnel.h"
 #include "Engine/Engine.h"
+#include "Engine/PendingNetGame.h"
 #include "Engine/World.h"
+#include "GeneralProjectSettings.h"
 #include "TimerManager.h"
 #include "Misc/CommandLine.h"
 #include "Kismet/GameplayStatics.h"
@@ -28,6 +30,7 @@ void UFutSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 }
 void UFutSessionSubsystem::Deinitialize()
 {
+    StopWatchingJoin();
     if (Tunnel) Tunnel->Stop();
     Tunnel.Reset();
     if (GEngine) GEngine->OnNetworkFailure().RemoveAll(this);
@@ -35,7 +38,11 @@ void UFutSessionSubsystem::Deinitialize()
 }
 void UFutSessionSubsystem::NetworkFailure(UWorld* World, UNetDriver* Driver, ENetworkFailure::Type Kind, const FString& Reason)
 {
-    if (World != GetWorld() || Settings.Mode != EFutMode::Client) return;
+    // While a guest is still connecting the engine reports failures without a world, so match the pending driver too.
+    const FWorldContext* Context = GetGameInstance()->GetWorldContext();
+    const bool bJoining = Context && Context->PendingNetGame && Context->PendingNetGame->NetDriver == Driver;
+    if ((World != GetWorld() && !bJoining) || Settings.Mode != EFutMode::Client) return;
+    StopWatchingJoin();
     if (Tunnel) Tunnel->Stop();
     TunnelStatus.Reset();
     bPlaying = false;
@@ -44,6 +51,7 @@ void UFutSessionSubsystem::NetworkFailure(UWorld* World, UNetDriver* Driver, ENe
     OnInterrupted.Broadcast();
     // Explain the disconnect in plain words; the engine's reason is only useful as a detail.
     FString Message = HostFarewell;
+    const bool bOutdated = Kind == ENetworkFailure::OutdatedClient || Kind == ENetworkFailure::OutdatedServer;
     if (Message.IsEmpty())
     {
         switch (Kind)
@@ -55,11 +63,16 @@ void UFutSessionSubsystem::NetworkFailure(UWorld* World, UNetDriver* Driver, ENe
         case ENetworkFailure::PendingConnectionFailure:
             Message = TEXT("Não foi possível entrar na sala. Confira o convite e se o anfitrião ainda está nela.");
             break;
+        case ENetworkFailure::OutdatedClient:
+        case ENetworkFailure::OutdatedServer:
+            Message = FString::Printf(TEXT("O anfitrião usa outra versão do jogo (a sua é v%s). Atualizem os dois para a mesma versão."),
+                *GetDefault<UGeneralProjectSettings>()->ProjectVersion);
+            break;
         default:
             Message = TEXT("A sala foi encerrada.");
             break;
         }
-        if (!Reason.IsEmpty()) Message += TEXT(" (") + Reason + TEXT(")");
+        if (!Reason.IsEmpty() && !bOutdated) Message += TEXT(" (") + Reason + TEXT(")");
     }
     HostFarewell.Reset();
     Fail(Message);
@@ -79,16 +92,22 @@ void UFutSessionSubsystem::SetTunnelStatus(const FString& Status)
     TunnelStatus = Status;
     OnRoomChanged.Broadcast();
 }
+int32 UFutSessionSubsystem::GetGamePort()
+{
+    int32 Port = 7777;
+    FParse::Value(FCommandLine::Get(), TEXT("FutPort="), Port);
+    return Port;
+}
 void UFutSessionSubsystem::Host()
 {
     if (bPlaying || GetWorld()->GetNetMode() != NM_Standalone) return;
 #if FUT_WEB
     Fail(WebRoomsUnavailable);
 #else
-    GetMutableDefault<UWebSocketNetDriver>()->WebSocketPort = GamePort;
+    GetMutableDefault<UWebSocketNetDriver>()->WebSocketPort = GetGamePort();
     FURL URL;
-    URL.Port = GamePort;
-    if (!GetWorld()->Listen(URL)) return Fail(FString::Printf(TEXT("Não foi possível abrir a sala na porta %d."), GamePort));
+    URL.Port = GetGamePort();
+    if (!GetWorld()->Listen(URL)) return Fail(FString::Printf(TEXT("Não foi possível abrir a sala na porta %d."), GetGamePort()));
     auto* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
     FString HostIP;
     TArray<TSharedPtr<FInternetAddr>> Adapters;
@@ -115,7 +134,7 @@ void UFutSessionSubsystem::Host()
         HostIP = Sockets->GetLocalHostAddr(*GLog, bBindAll)->ToString(false);
     }
     RoomToken = FGuid::NewGuid().ToString(EGuidFormats::Digits);
-    LanInvite = FString::Printf(TEXT("%s:%d#%s"), *HostIP, GamePort, *RoomToken);
+    LanInvite = FString::Printf(TEXT("%s:%d#%s"), *HostIP, GetGamePort(), *RoomToken);
     Invite.Reset();
     Settings.Mode = EFutMode::Host;
     LocalSeat = P1.Seat = 0;
@@ -133,7 +152,7 @@ void UFutSessionSubsystem::Host()
     SyncRoom();
 
     TWeakObjectPtr<UFutSessionSubsystem> Weak(this);
-    Tunnel->StartHost(GamePort,
+    Tunnel->StartHost(GetGamePort(),
         [Weak](const FString& Status) { if (Weak.IsValid()) Weak->SetTunnelStatus(Status); },
         [Weak](const FString& Hostname)
         {
@@ -157,6 +176,29 @@ void UFutSessionSubsystem::Travel(const FString& Address, int32 Port, const FStr
     GetMutableDefault<UWebSocketNetDriver>()->WebSocketPort = Port;
 #endif
     GetWorld()->GetFirstPlayerController()->ClientTravel(FString::Printf(TEXT("%s:%d?Invite=%s"), *Address, Port, *Token), TRAVEL_Absolute);
+    WatchJoin();
+}
+void UFutSessionSubsystem::WatchJoin()
+{
+    // The WebSocket driver does not report a refused or dropped socket, and cloudflared opens its local
+    // port even when the room is gone. Joining takes a few seconds, so silence this long means it failed.
+    constexpr float JoinTimeout = 30.f;
+    StopWatchingJoin();
+    JoinWatch = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this](float)
+    {
+        JoinWatch.Reset();
+        if (Settings.Mode != EFutMode::Client || !Players.IsEmpty()) return false;
+        FinishLeave();
+        Fail(FString::Printf(TEXT("A sala não respondeu. Confira se o anfitrião ainda está nela e se vocês usam a mesma versão do jogo (a sua é v%s)."),
+            *GetDefault<UGeneralProjectSettings>()->ProjectVersion));
+        return false;
+    }), JoinTimeout);
+}
+void UFutSessionSubsystem::StopWatchingJoin()
+{
+    if (!JoinWatch.IsValid()) return;
+    FTSTicker::GetCoreTicker().RemoveTicker(JoinWatch);
+    JoinWatch.Reset();
 }
 void UFutSessionSubsystem::Join(const FString& Code)
 {
@@ -283,6 +325,9 @@ void UFutSessionSubsystem::Leave()
 }
 void UFutSessionSubsystem::FinishLeave()
 {
+    StopWatchingJoin();
+    // Opening a local map leaves a half-open connection alive, and the game would still count as a guest.
+    GEngine->CancelPending(GetWorld());
     UGameplayStatics::SetGamePaused(GetWorld(), false);
     bPlaying = false;
     if (Tunnel) Tunnel->Stop();

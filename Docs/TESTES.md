@@ -44,6 +44,14 @@ O `Fut.Showcase` não aprova nada sozinho. Ele salva telas em `Saved\FutShowcase
 & "$HOME\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\fut4fun.uproject" -game /Engine/Maps/Entry "-ExecCmds=Fut.NetClient $PWD\Saved\FutNet\invite.txt 127.0.0.1" -windowed -ResX=640 -ResY=360 -RenderOffscreen -nosound -unattended -stdout
 ```
 
+`Fut.NetRefused <convite> [segundos] [cancel]` tenta entrar em uma sala que não existe ou recusa a entrada e só passa se o jogo voltar ao menu com uma mensagem. Com `cancel`, confere o botão Cancelar. Use `-FutPort=17777` no anfitrião para testar com outra sala aberta na 7777:
+
+```powershell
+& "$HOME\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\fut4fun.uproject" -game /Engine/Maps/Entry "-ExecCmds=Fut.NetRefused 127.0.0.1:17999#0123456789ABCDEF0123456789ABCDEF 45" -nullrhi -nosound -unattended -stdout
+```
+
+Sempre que uma mudança mexer em RPCs, propriedades replicadas ou structs de rede, aumente `ProjectVersion` em `Config\DefaultGame.ini`. É esse número que impede versões incompatíveis de entrarem na mesma sala.
+
 O cliente confere os perfis e, depois do gol do anfitrião, a comemoração, o replay e o aviso de sala encerrada (`FutNetGoal`).
 
 ## Sons
