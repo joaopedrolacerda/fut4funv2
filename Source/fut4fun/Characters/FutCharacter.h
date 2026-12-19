@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "FutTypes.h"
+#include "Gameplay/FutNetGlide.h"
 #include "FutCharacter.generated.h"
 
 UCLASS()
@@ -22,6 +23,9 @@ public:
     static constexpr float LeftContact = .80f;
     static float Cadence(float Speed);
     virtual void BeginPlay() override;
+    /** Guests: ACharacter would hold the visible body back for the movement component, which is off here. */
+    virtual void PostNetReceiveLocationAndRotation() override { Glide.Receive(*this); }
+    void AdvanceNet() { Glide.Advance(*this); }
     static void ApplyKit(USkeletalMeshComponent* Model, int32 Index, int32 Team);
     static void ApplyAppearance(USkeletalMeshComponent* Model, const FFutPlayerProfile& InProfile,
         UStaticMeshComponent* HairAttachment = nullptr, float BaseScale = 1.f);
@@ -60,4 +64,6 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite) TObjectPtr<UMaterialInterface> Hair;
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite) TObjectPtr<UMaterialInterface> Eyes;
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite) TObjectPtr<UMaterialInterface> Uniform;
+private:
+    FFutNetGlide Glide;
 };

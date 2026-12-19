@@ -281,7 +281,8 @@ static void RunNetHost(UWorld* World, const TArray<FString>& Args)
         else if (State->Phase == 2)
         {
             // Score for the host so the guest can check the goal, the celebration and the replay.
-            if (Elapsed < 3.0) return;
+            // The guest runs to the ball first, once the countdown is over.
+            if (Elapsed < 5.5) return;
             TActorIterator<AFutMatch> Match(World);
             if (Match) Match->DebugLaunchBall(FVector(3200, 0, 60), FVector(2600, 0, 0), 0);
             State->Phase = 3;
@@ -314,6 +315,48 @@ static void RunNetHost(UWorld* World, const TArray<FString>& Args)
     }), 0.1f, true);
 }
 
+/** The guest runs to the ball and must see their own body, not just the hidden capsule, move on every frame. */
+static void WatchGuestRun(UFutSessionSubsystem* Session)
+{
+    struct FRun { double Pressed = 0; FVector Actor, Mesh, LastMesh, Ball; int32 Moving = 0, Moved = 0; double MaxGap = 0; };
+    auto Run = MakeShared<FRun>();
+    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(Session, [Session, Run](float) -> bool
+    {
+        UWorld* World = Session->GetWorld();
+        TActorIterator<AFutMatch> Match(World);
+        if (!Match || !Match->Ball || !Match->Athletes.IsValidIndex(Session->LocalSeat) || !Match->Athletes[Session->LocalSeat]) return true;
+        if (Match->Snapshot.Countdown > 0) return true;
+        auto* Me = Match->Athletes[Session->LocalSeat].Get();
+        const FVector Mesh = Me->GetMesh()->GetComponentLocation();
+        const double Now = FPlatformTime::Seconds();
+        if (Run->Pressed <= 0)
+        {
+            Run->Pressed = Now;
+            Run->Actor = Me->GetActorLocation();
+            Run->Mesh = Run->LastMesh = Mesh;
+            Run->Ball = Match->Ball->GetActorLocation();
+            SendKey(World->GetGameViewport(), EKeys::W, IE_Pressed, 1.f);
+            return true;
+        }
+        if (Me->RunVelocity.Size2D() > 400.)
+        {
+            ++Run->Moving;
+            if (!Mesh.Equals(Run->LastMesh, .01)) ++Run->Moved;
+        }
+        Run->LastMesh = Mesh;
+        Run->MaxGap = FMath::Max(Run->MaxGap, FVector::Dist2D(Mesh, Me->GetActorLocation()));
+        if (Now - Run->Pressed < 2.2) return true;
+        SendKey(World->GetGameViewport(), EKeys::W, IE_Released, 0.f);
+        const double ActorRan = FVector::Dist2D(Run->Actor, Me->GetActorLocation()), BodyRan = FVector::Dist2D(Run->Mesh, Mesh);
+        const double BallRan = FVector::Dist2D(Run->Ball, Match->Ball->GetActorLocation());
+        const double Smooth = Run->Moving ? double(Run->Moved) / Run->Moving : 0.;
+        const bool bOk = ActorRan > 300 && BodyRan > 300 && Run->MaxGap < 5 && BallRan > 20 && Smooth > .8;
+        UE_LOG(LogTemp, Display, TEXT("FutNetMotion %s actor=%.0f body=%.0f gap=%.0f ball=%.0f frames=%d smooth=%.2f"),
+            bOk ? TEXT("PASS") : TEXT("FAIL"), ActorRan, BodyRan, Run->MaxGap, BallRan, Run->Moving, Smooth);
+        return false;
+    }));
+}
+
 static void RunNetClient(UWorld* World, const TArray<FString>& Args)
 {
     if (!World || World->WorldType != EWorldType::Game) return;
@@ -339,7 +382,6 @@ static void RunNetClient(UWorld* World, const TArray<FString>& Args)
             return false;
         }
         if (!CurrentWorld || !Session) return true;
-        auto* Client = CurrentWorld->GetGameViewport();
 
         if (State->Phase == 0)
         {
@@ -388,14 +430,13 @@ static void RunNetClient(UWorld* World, const TArray<FString>& Args)
                 {
                     State->Phase = 2;
                     State->Start = Now;
-                    SendKey(Client, EKeys::W, IE_Pressed, 1.f);
+                    WatchGuestRun(Session);
                 }
             }
         }
         else if (State->Phase == 2)
         {
             if (Elapsed < 0.9) return true;
-            SendKey(Client, EKeys::W, IE_Released, 0.f);
             TActorIterator<AFutMatch> Match(CurrentWorld);
             if (Match && Match->Athletes.Num() >= 2 && Match->Ball)
             {

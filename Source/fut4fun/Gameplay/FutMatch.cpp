@@ -189,7 +189,13 @@ void AFutMatch::Tick(float DeltaSeconds)
         if (SpawnedArena && SpawnedArena->Audience)
             SpawnedArena->Audience->Cheer(bCheer ? 1.f : .25f * Threat, GetWorld()->GetTimeSeconds());
     }
-    if (!HasAuthority() || !IsValid(Ball) || Runners.Num() != Athletes.Num()) return;
+    if (!HasAuthority())
+    {
+        for (const auto& A : Athletes) if (A) A->AdvanceNet();
+        if (Ball) Ball->AdvanceNet();
+        return;
+    }
+    if (!IsValid(Ball) || Runners.Num() != Athletes.Num()) return;
     if (SlowMotionUntil > 0 && FPlatformTime::Seconds() >= SlowMotionUntil)
     {
         UGameplayStatics::SetGlobalTimeDilation(this, 1.f);
